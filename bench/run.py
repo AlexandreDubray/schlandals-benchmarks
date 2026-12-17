@@ -1,0 +1,200 @@
+"""Running the queries of the families with solvers, and recording the results.
+
+Each query runs in its own process, in its own process group, with a wall-clock time limit and a
+memory limit (the address space, RLIMIT_AS). The time of a query is the wall-clock time of that
+process, the same measure for every solver; the solver may report its own times too. Results go
+to `results/<machine>/<solver>/<commit>.jsonl`, one line per query, written as the queries end, so
+that an interrupted run is resumed where it stopped; `<commit>.json` describes the run.
+"""
+
+import concurrent.futures
+import datetime
+import json
+import os
+import platform
+import re
+import resource
+import signal
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+
+from . import ROOT, families, solvers
+
+STATUSES = ("solved", "timeout", "memout", "error")
+_MEMORY = re.compile(r"memory|alloc|MemoryError", re.IGNORECASE)
+
+
+def machine_name():
+    """The short host name: the name of a machine in the results"""
+    return socket.gethostname().split(".")[0]
+
+
+def cpu_model():
+    try:
+        with open("/proc/cpuinfo") as f:
+            for line in f:
+                if line.startswith("model name"):
+                    return line.split(":", 1)[1].strip()
+    except OSError:
+        pass
+    return platform.processor() or platform.machine()
+
+
+def run_one(argv, cwd, timeout, memory_mb):
+    """Runs `argv` with the limits: (status, wall-clock seconds, stdout, stderr, peak RSS in MB)"""
+
+    def limits():
+        if memory_mb:
+            size = memory_mb * 1024 * 1024
+            resource.setrlimit(resource.RLIMIT_AS, (size, size))
+
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        start = time.perf_counter()
+        try:
+            process = subprocess.Popen(argv, cwd=cwd, stdout=out, stderr=err, preexec_fn=limits, start_new_session=True)
+        except OSError as e:
+            return "error", 0.0, "", str(e), 0.0
+        timed_out = False
+        while True:
+            pid, status, usage = os.wait4(process.pid, os.WNOHANG)
+            if pid:
+                break
+            if time.perf_counter() - start > timeout:
+                timed_out = True
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                pid, status, usage = os.wait4(process.pid, 0)
+                break
+            time.sleep(0.005)
+        wall = time.perf_counter() - start
+        process.returncode = os.waitstatus_to_exitcode(status)
+        out.seek(0)
+        err.seek(0)
+        stdout = out.read().decode(errors="replace")
+        stderr = err.read().decode(errors="replace")
+    rss = usage.ru_maxrss / 1024  # kilobytes on Linux
+    if timed_out:
+        return "timeout", wall, stdout, stderr, rss
+    if process.returncode != 0:
+        return ("memout" if _MEMORY.search(stderr) else "error"), wall, stdout, stderr, rss
+    return "solved", wall, stdout, stderr, rss
+
+
+def query_result(solver, build, query, cache, timeout, memory_mb):
+    """The result line of one query"""
+    try:
+        input_path, text = families.prepare(query, solver.input, cache)
+    except Exception as e:  # a conversion that fails is the error of this query
+        return {"id": query.id, "family": query.family, "status": "error", "time": 0.0, "error": f"input: {e}"}
+    argv = solvers.command(solver, input_path, text)
+    status, wall, stdout, stderr, rss = run_one(argv, build.directory, timeout, memory_mb)
+    result = {"id": query.id, "family": query.family, "status": status, "time": round(wall, 4), "rss_mb": round(rss, 1)}
+    if status == "solved":
+        try:
+            value, fields = solvers.parse(solver, stdout)
+        except Exception as e:
+            value, fields = None, {}
+            stderr = f"parse: {e}\n{stderr}"
+        if value is None:
+            result["status"] = "error"
+            result["error"] = ("no value in the output\n" + stderr)[-2000:]
+        else:
+            result["value"] = value
+            result.update(fields)
+    elif status == "error" or status == "memout":
+        result["error"] = stderr[-2000:]
+    return result
+
+
+def bench_commit():
+    try:
+        return subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def run(solver_names, family_names=None, limit=None, timeout=600, memory_mb=None, jobs=1, machine=None,
+        cache=None, results=None, log=print):
+    """Runs the queries of `family_names` (all by default; the first `limit` of each with `limit`)
+    with each solver of `solver_names`, and returns the paths of the result files"""
+    cache = cache or os.path.join(ROOT, ".cache")
+    results = results or os.path.join(ROOT, "results")
+    machine = machine or machine_name()
+    available = solvers.load()
+    chosen = [available[name] for name in solver_names]
+    selected = family_names or families.names()
+    qs = []
+    for family in selected:
+        family_queries = families.queries([family])
+        qs.extend(family_queries[:limit] if limit else family_queries)
+    partial = bool(limit) or set(selected) != set(families.names())
+    written = []
+    for solver in chosen:
+        build = solvers.build(solver, cache, log=log)
+        directory = os.path.join(results, machine, solver.name)
+        os.makedirs(directory, exist_ok=True)
+        stem = os.path.join(directory, build.label)
+        meta = {
+            "solver": solver.name,
+            "commit": build.commit,
+            "commit_date": build.date,
+            "dirty": build.dirty,
+            "machine": machine,
+            "cpu": cpu_model(),
+            "cores": os.cpu_count(),
+            "timeout": timeout,
+            "memory_mb": memory_mb,
+            "jobs": jobs,
+            "command": solver.run,
+            "input": solver.input,
+            "families": selected,
+            "limit": limit,
+            "partial": partial,
+            "queries": len(qs),
+            "manifest": families.manifest_hash(qs),
+            "bench_commit": bench_commit(),
+        }
+        done = set()
+        if os.path.exists(stem + ".json"):
+            with open(stem + ".json") as f:
+                previous = json.load(f)
+            for key in ("timeout", "memory_mb", "manifest", "command"):
+                if previous.get(key) != meta[key]:
+                    raise SystemExit(
+                        f"{stem}.json was run with another {key} ({previous.get(key)!r}, now {meta[key]!r}): "
+                        "move it away to run again"
+                    )
+            meta["started"] = previous.get("started")
+            if os.path.exists(stem + ".jsonl"):
+                with open(stem + ".jsonl") as f:
+                    done = {json.loads(line)["id"] for line in f if line.strip()}
+        meta.setdefault("started", None)
+        meta["started"] = meta["started"] or datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        meta["complete"] = False
+        with open(stem + ".json", "w") as f:
+            json.dump(meta, f, indent=2)
+        todo = [q for q in qs if q.id not in done]
+        log(f"{solver.name} at {build.label} on {machine}: {len(todo)} queries to run ({len(done)} done before)")
+        lock = threading.Lock()
+        counts = {s: 0 for s in STATUSES}
+        with open(stem + ".jsonl", "a") as out, concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+            futures = [pool.submit(query_result, solver, build, q, cache, timeout, memory_mb) for q in todo]
+            for i, future in enumerate(concurrent.futures.as_completed(futures), 1):
+                result = future.result()
+                with lock:
+                    out.write(json.dumps(result) + "\n")
+                    out.flush()
+                    counts[result["status"]] += 1
+                if i % 50 == 0 or i == len(todo):
+                    log(f"  {i}/{len(todo)}: " + ", ".join(f"{n} {s}" for s, n in counts.items() if n))
+        meta["complete"] = True
+        meta["finished"] = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+        with open(stem + ".json", "w") as f:
+            json.dump(meta, f, indent=2)
+        written.append(stem + ".jsonl")
+    return written

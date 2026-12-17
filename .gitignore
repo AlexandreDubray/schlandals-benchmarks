@@ -1,0 +1,5 @@
+.cache/
+site/
+solvers.local.toml
+__pycache__/
+.pytest_cache/

@@ -1,0 +1,253 @@
+import json
+import os
+import sys
+
+import pytest
+
+from bench import ROOT, check, families, report, results, run, solvers
+
+
+def some(family, step):
+    qs = families.queries([family])
+    return qs[::step]
+
+
+# -- families ----------------------------------------------------------------------------------
+
+
+def test_the_manifests_name_their_instances_by_hash():
+    import hashlib
+
+    qs = families.queries()
+    assert len({q.id for q in qs}) == len(qs)
+    for path in {q.path for q in qs[::50]}:
+        expected = {q.sha256 for q in qs if q.path == path}
+        assert expected == {hashlib.sha256(open(path, "rb").read()).hexdigest()}
+
+
+def test_pruning_a_network_keeps_the_evidence_and_its_ancestors():
+    mod = families.module("bayesian-networks")
+    path = os.path.join(families.FAMILIES, "bayesian-networks", "instances", "asia.uai")
+    domains, scopes, _ = mod.read_uai(path)
+    child = scopes[-1][-1]
+    text, evidence = mod.prune(path, f"1 {child} 1")
+    kept = int(text.split()[1])
+    ancestors, stack = set(), [child]
+    parents = {s[-1]: s[:-1] for s in scopes}
+    while stack:
+        v = stack.pop()
+        if v not in ancestors:
+            ancestors.add(v)
+            stack += parents[v]
+    assert kept == len(ancestors)
+    assert evidence.split()[0] == "1" and evidence.split()[2] == "1"
+
+
+def test_pruning_keeps_the_probability(tmp_path):
+    schlandals = pytest.importorskip("schlandals")
+    checked = 0
+    for q in some("bayesian-networks", 97) + some("probabilistic-graphs", 23):
+        full, weights = schlandals.read(q.path, q.query)
+        config = schlandals.SearchConfig(time_limit=2)
+        expected = schlandals.solve(full, weights, config=config)
+        if expected.epsilon > 1e-9:
+            continue
+        path, text = families.prepare(q, "native", str(tmp_path))
+        pruned, pruned_weights = schlandals.read(path, text)
+        got = schlandals.solve(pruned, pruned_weights).estimate
+        # Some networks have lines of tables that sum to 1 up to 1e-6 (hepar2): a barren variable
+        # then multiplies the probability of the whole network by the sums of its lines, which
+        # the pruned network does not
+        assert got == pytest.approx(expected.estimate, rel=1e-4), q.id
+        assert pruned.number_variables <= full.number_variables
+        checked += 1
+    assert checked > 20
+
+
+def test_a_graph_without_a_path_is_kept_whole():
+    mod = families.module("probabilistic-graphs")
+    path = os.path.join(families.FAMILIES, "probabilistic-graphs", "instances", "europe", "Albania.graph")
+    directed, edges = mod.read_graph(path)
+    _, kept = mod.prune(path, f"{edges[0][0]} no-such-node")
+    assert kept == edges
+
+
+def test_inputs_are_cached(tmp_path):
+    q = families.queries(["bayesian-networks"])[0]
+    first = families.prepare(q, "native", str(tmp_path))
+    mtime = os.path.getmtime(first[0])
+    assert families.prepare(q, "native", str(tmp_path)) == first
+    assert os.path.getmtime(first[0]) == mtime
+    with pytest.raises(ValueError, match="no format"):
+        families.prepare(q, "nothing", str(tmp_path))
+
+
+# -- solvers and runs --------------------------------------------------------------------------
+
+
+def fake(tmp_path, name, script, parse="json"):
+    """A solver that runs a Python script, from a local git repository"""
+    import subprocess
+
+    repo = tmp_path / name
+    repo.mkdir()
+    (repo / "solve.py").write_text(script)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], check=True)
+    return solvers.Solver(name=name, path=str(repo), run=f"{sys.executable} solve.py {{input}} {{query}}", input="native", parse=parse)
+
+
+def test_parsing_json_and_regex_outputs():
+    s = solvers.Solver(name="a", path=".", run="x", input="native", parse="json")
+    assert solvers.parse(s, 'log\n{"value": 0.5, "nodes": 3}\n') == (0.5, {"nodes": 3})
+    assert solvers.parse(s, "nothing") == (None, {})
+    r = solvers.Solver(name="b", path=".", run="x", input="native", parse=r"regex:^s wmc (\S+)$")
+    assert solvers.parse(r, "c comment\ns wmc 1.5e-3\n") == (0.0015, {})
+
+
+def test_a_solver_needs_a_repository_or_a_path():
+    with pytest.raises(ValueError, match="exactly one"):
+        solvers.Solver(name="a", run="x", input="native", parse="json")
+    with pytest.raises(ValueError, match="commit"):
+        solvers.Solver(name="a", repo="r", run="x", input="native", parse="json")
+
+
+def test_a_run_records_each_status(tmp_path):
+    cases = {
+        "ok": 'print(\'{"value": 0.25}\')',
+        "slow": "import time; time.sleep(30)",
+        "crash": "raise SystemExit('boom')",
+        "memory": "x = bytearray(2 * 1024 ** 3)",
+        "silent": "print('nothing')",
+    }
+    for name, script in cases.items():
+        s = fake(tmp_path, name, "import sys\n" + script + "\n")
+        b = solvers.build(s, str(tmp_path / "cache"))
+        q = families.queries(["bayesian-networks"])[0]
+        r = run.query_result(s, b, q, str(tmp_path / "cache"), timeout=1, memory_mb=1024)
+        expected = {"ok": "solved", "slow": "timeout", "crash": "error", "memory": "memout", "silent": "error"}[name]
+        assert r["status"] == expected, (name, r)
+        if name == "ok":
+            assert r["value"] == 0.25 and r["family"] == "bayesian-networks"
+        if name == "slow":
+            assert 1 <= r["time"] < 5
+
+
+def test_a_run_writes_its_results_and_resumes(tmp_path, monkeypatch):
+    s = fake(tmp_path, "ok", 'import sys\nprint(\'{"value": 0.5}\')\n')
+    monkeypatch.setattr(solvers, "load", lambda paths=None: {"ok": s})
+    out = tmp_path / "results"
+    kwargs = dict(limit=2, timeout=10, machine="m", cache=str(tmp_path / "cache"), results=str(out), log=lambda *_: None)
+    [path] = run.run(["ok"], ["bayesian-networks"], **kwargs)
+    lines = [json.loads(line) for line in open(path)]
+    assert [r["status"] for r in lines] == ["solved", "solved"]
+    meta = json.load(open(path[: -len("l")]))
+    assert meta["partial"] and meta["complete"] and meta["machine"] == "m" and meta["queries"] == 2
+    run.run(["ok"], ["bayesian-networks"], **kwargs)
+    assert len(open(path).readlines()) == 2  # nothing run again
+    with pytest.raises(SystemExit, match="timeout"):
+        run.run(["ok"], ["bayesian-networks"], **{**kwargs, "timeout": 20})
+
+
+# -- results, check and report -----------------------------------------------------------------
+
+
+def make_run(solver, commit, date, times, timeout=10, values=None, machine="m"):
+    meta = {"solver": solver, "commit": commit * 10, "commit_date": date, "machine": machine, "timeout": timeout,
+            "started": date, "partial": False, "complete": True}
+    lines = {}
+    for i, t in enumerate(times):
+        lines[f"q{i}"] = {"id": f"q{i}", "family": "bayesian-networks", "time": t or timeout,
+                          "status": "solved" if t else "timeout", "value": (values or {}).get(i, 0.5)}
+    return results.Run(meta, lines)
+
+
+def test_par2_counts_twice_the_timeout_for_what_is_not_solved():
+    r = make_run("s", "a", "2026-01-01", [1.0, 3.0, None])
+    assert r.par2() == pytest.approx((1 + 3 + 20) / 3)
+    assert r.solved() == (2, 3)
+    assert r.cactus() == [1.0, 3.0]
+    assert r.par2("probabilistic-graphs") is None
+
+
+def test_check_finds_the_values_that_disagree():
+    a = make_run("s", "a", "2026-01-01", [1.0, 1.0])
+    b = make_run("d4", "b", "2026-01-01", [1.0, 1.0], values={1: 0.5000001})
+    assert check.disagreements([a, b], 1e-9)[0][0] == "q1"
+    assert check.disagreements([a, b], 1e-6) == []
+
+
+def test_the_report_shows_the_runs_per_machine(tmp_path, monkeypatch):
+    pytest.importorskip("plotly")
+    runs = [make_run("s", "a", "2026-01-01", [1.0]), make_run("s", "b", "2026-02-01", [2.0], machine="n")]
+    monkeypatch.setattr(results, "load", lambda _=None: runs)
+    index = report.write(str(tmp_path / "site"))
+    d = report.data(runs)
+    assert set(d["machines"]) == {"m", "n"} and d["default_machine"] == "n"
+    assert d["machines"]["m"][0]["scores"]["all"]["par2"] == 1.0
+    page = open(index).read()
+    assert "/*DATA*/" not in page and '"default_machine": "n"' in page
+    assert os.path.exists(tmp_path / "site" / "plotly.min.js")
+
+
+def test_a_solver_from_a_repository_is_built_once_per_commit(tmp_path):
+    import subprocess
+
+    s = fake(tmp_path, "repo", 'print(\'{"value": 1.0}\')\n')
+    git = ["git", "-C", s.path, "-c", "user.name=t", "-c", "user.email=t@t"]
+    branch = subprocess.run(["git", "-C", s.path, "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
+    remote = solvers.Solver(name="r", repo=s.path, commit=branch, run=s.run, input="native", parse="json",
+                            build="echo built >> built.txt")
+    cache = str(tmp_path / "cache")
+    first = solvers.build(remote, cache, log=lambda *_: None)
+    assert solvers.build(remote, cache, log=lambda *_: None).directory == first.directory
+    assert open(os.path.join(first.directory, "built.txt")).read() == "built\n"
+    # A new commit on the branch is fetched and built in its own checkout
+    (tmp_path / "repo" / "solve.py").write_text('print(\'{"value": 2.0}\')\n')
+    subprocess.run(git + ["commit", "-qam", "y"], check=True)
+    second = solvers.build(remote, cache, log=lambda *_: None)
+    assert second.commit != first.commit and second.directory != first.directory
+    with pytest.raises(SystemExit, match="no commit"):
+        solvers.build(solvers.Solver(name="r", repo=s.path, commit="nothing", run=s.run, input="native", parse="json"),
+                      cache, log=lambda *_: None)
+
+
+def test_the_competition_input_of_a_graph(tmp_path):
+    q = families.queries(["probabilistic-graphs"])[0]
+    path, text = families.prepare(q, "mcc", str(tmp_path))
+    lines = open(path).read().splitlines()
+    variables, clauses = map(int, lines[0].split()[2:])
+    body = [line for line in lines if not line.startswith(("p", "c"))]
+    assert lines[1] == "c t pwmc" and len(body) == clauses
+    show = [int(x) for x in lines[2].split()[3:-1]]
+    weights = [line for line in lines if line.startswith("c p weight")]
+    # Each edge weighted both ways, p and 1 - p
+    assert len(weights) == 2 * len(show)
+    first = {int(w.split()[3]): float(w.split()[4]) for w in weights}
+    assert all(abs(first[e] + first[-e] - 1) < 1e-12 for e in show)
+    assert max(abs(int(x)) for line in body for x in line.split()[:-1]) <= variables
+    assert text == q.query
+
+
+def test_the_competition_input_of_a_network(tmp_path):
+    q = families.queries(["bayesian-networks"])[0]
+    path, evidence = families.prepare(q, "mcc", str(tmp_path))
+    lines = open(path).read().splitlines()
+    variables, clauses = map(int, lines[0].split()[2:])
+    body = [line for line in lines if not line.startswith(("p", "c"))]
+    assert lines[1] == "c t wmc" and len(body) == clauses
+    # The evidence is a unit clause, the last one
+    assert len(body[-1].split()) == 2
+    assert evidence.split()[0] == "1"
+
+
+def test_fractions_are_read_as_values():
+    r = solvers.Solver(name="g", path=".", run="x", input="mcc", parse=r"regex:^c s exact \S+ \S+ (\S+)$")
+    assert solvers.parse(r, "c s exact arb frac 109/2000\n") == (0.0545, {})
+    assert solvers.parse(r, "c s exact quadruple float 5.45000000e-02\n") == (0.0545, {})
+
+
+def test_files_next_to_the_machines_are_ignored(tmp_path):
+    (tmp_path / ".gitkeep").write_text("")
+    assert results.load(str(tmp_path)) == []

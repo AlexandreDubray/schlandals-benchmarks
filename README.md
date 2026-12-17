@@ -1,0 +1,93 @@
+# Schlandals benchmarks
+
+Benchmarks of [Schlandals](https://github.com/aia-uclouvain/schlandals) and of other model
+counters: the instances and their queries, the scripts that run them on a machine, the results of
+every run, by machine, solver and commit, and the page that shows them (PAR-2 scores over the
+commits, cactus plots).
+
+## Layout
+
+- `families/<family>/`: a family of benchmarks.
+  - `instances/`: its files, in their native format (`.uai`, `.graph`).
+  - `queries.csv`: its queries, `id,file,query,sha256`. They are generated once by the seeded
+    `make_queries.py` and committed: queries never change, so results stay comparable. The hash
+    of each instance tells that a result is about the same file.
+  - `family.py`: turns a query into the input of a solver, for each input format a solver can
+    take (`FORMATS`). Every solver gets the same pruned problem (see below).
+  - `SOURCES.md`: where the instances come from, and what to cite.
+- `solvers.toml`: the solvers, with the repository and commit to build, the build commands, the
+  command of one query, its input format and how to read its output (see `bench/solvers.py`).
+  Schlandals is a solver like the others; a configuration is another entry (`schlandals-cl`).
+  `solvers.local.toml`, not committed, adds solvers for local checkouts (`path = ...`).
+- `drivers/`: scripts that run one query with a solver that has no command line of its own
+  (Schlandals, through its Python API).
+- `bench/`: the runner (`python -m bench`).
+- `results/<machine>/<solver>/<commit>.jsonl`: one line per query (status, time, value, the
+  statistics of the solver), and `<commit>.json`, which describes the run.
+
+## Running
+
+Python 3.10 or later (`pip install -r requirements.txt`), and git. Building Schlandals needs a
+Rust toolchain.
+
+```
+python -m bench run --solvers schlandals --timeout 600 --memory 16000 --jobs 4
+python -m bench check          # the values of all the runs agree
+python -m bench report         # site/index.html (pip install plotly)
+```
+
+`run` builds each solver at its commit (once, in `.cache/`), then runs every query in its own
+process with the time limit (seconds) and the memory limit (megabytes of address space). The
+machine is named by its host name (`--machine` to choose another). Results are written as the
+queries end: an interrupted run, started again with the same settings, goes on where it stopped.
+`--families bayesian-networks` and `--limit 20` run a part of the queries; such a run is marked
+partial, and the page leaves it out of the comparisons by default.
+
+Times are wall-clock times of the solver's process, the same measure for every solver. Only runs
+of the same machine are compared, and for timings `--jobs` should stay at most half the physical
+cores. Commit the results (`results/`) to publish them: the Pages workflow builds the site at each
+push.
+
+## Fairness
+
+Every solver gets the same problem for a query, pruned to what can matter:
+
+- a Bayesian network is cut down to the evidence variables and their ancestors (the others are
+  barren, and summing them out leaves the probability unchanged);
+- a probabilistic graph is cut down to the edges that can be on a path from the source to the
+  target.
+
+Schlandals does this by its propagation, so without pruning the comparison would favour it. Some
+networks have lines of tables that sum to 1 only up to about 1e-6 (hepar2): pruning their barren
+variables changes the probability by that much.
+
+## Solvers
+
+| Solver | Input | Value |
+|---|---|---|
+| `schlandals`, `schlandals-cl` | the native files, read by its Python API (`drivers/run_schlandals.py`) | its estimate |
+| `d4` | `mcc`: the format of the Model Counting Competition | its weighted count, in floating point |
+| `ganak` | `mcc` | its weighted count, in MPFR floating point (`--mode 7`) |
+
+In the `mcc` format, a Bayesian network is encoded in ENC4 by bn2cnf (`tools/bn2cnf_linux`, from
+CRIL), a weighted model counting problem, and a probabilistic graph is a projected weighted model
+counting problem (the edges weighted, the nodes projected away). The building notes of d4 (PaToH,
+memory) and Ganak (FLINT) are in `solvers.toml`. `python -m bench check` compares their values with
+those of Schlandals.
+
+The families have 7621 queries (Bayesian networks) and 431 (probabilistic graphs): with a time
+limit of 10 minutes, a full run of one solver can take long; `--jobs` and `--families` split it.
+
+## Adding a family
+
+Make a folder in `families/` with the instances, a seeded `make_queries.py` that writes
+`queries.csv`, a `family.py` with `FORMATS` and `VERSION` (bump it when a conversion changes, so
+that the cached inputs are made again), and a `SOURCES.md`. Add the queries once: later, only
+append new instances, and check that the existing lines did not move.
+
+## Adding a solver
+
+Add an entry to `solvers.toml` with its repository, commit, build, run command, input format and
+output parser. If no family has its input format yet, add the conversion to the `FORMATS` of each
+family it should run on. To benchmark a new commit of any solver, change its `commit` and run
+again; the results of the previous commits stay.

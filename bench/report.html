@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schlandals benchmarks</title>
+<script src="plotly.min.js"></script>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 2rem auto; max-width: 1100px; padding: 0 1rem; color: #222; }
+  h1 { font-size: 1.5rem; margin-bottom: 0.2rem; }
+  .sub { color: #666; margin-top: 0; }
+  .controls { display: flex; gap: 1.2rem; flex-wrap: wrap; align-items: center; margin: 1rem 0; }
+  label { font-size: 0.9rem; }
+  select { font-size: 0.9rem; padding: 0.15rem 0.3rem; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.9rem; margin: 1rem 0; }
+  th, td { padding: 0.35rem 0.6rem; border-bottom: 1px solid #e3e3e3; text-align: right; }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+  th { background: #f6f6f6; font-weight: 600; }
+  td.best { font-weight: 700; }
+  code { font-size: 0.85rem; }
+  .toggle button { font-size: 0.9rem; padding: 0.25rem 0.7rem; border: 1px solid #bbb; background: #fff; cursor: pointer; }
+  .toggle button.on { background: #333; color: #fff; border-color: #333; }
+  #plot { height: 460px; }
+  .empty { color: #888; font-style: italic; }
+</style>
+</head>
+<body>
+<h1>Schlandals benchmarks</h1>
+<p class="sub">PAR-2: the mean time per query, a query not solved counting twice the time limit (lower is better).
+Times are compared on one machine only.</p>
+
+<div class="controls">
+  <label>Machine <select id="machine"></select></label>
+  <label>Family <select id="family"></select></label>
+  <label><input type="checkbox" id="partial"> include partial runs</label>
+</div>
+
+<table id="table"></table>
+
+<div class="controls">
+  <span class="toggle"><button id="history" class="on">PAR-2 over the commits</button><button id="cactus">Cactus</button></span>
+  <label id="cactus-solver-label" style="display:none">Solver <select id="cactus-solver"></select></label>
+  <label id="last-label">Last <select id="last"><option>10</option><option>20</option><option selected>50</option><option value="1000">all</option></select> commits</label>
+</div>
+<div id="plot"></div>
+
+<script>
+const DATA = /*DATA*/null;
+const $ = id => document.getElementById(id);
+let view = "history";
+
+function runs() {
+  const all = DATA.machines[$("machine").value] || [];
+  // A machine with partial runs only shows them
+  const partial = $("partial").checked || !all.some(r => !r.partial);
+  return all.filter(r => partial || !r.partial);
+}
+function bySolver(rs) {
+  const m = {};
+  for (const r of rs) (m[r.solver] = m[r.solver] || []).push(r);
+  for (const s in m) m[s].sort((a, b) => a.commit_date.localeCompare(b.commit_date) || (a.started || "").localeCompare(b.started || ""));
+  return m;
+}
+function fmt(x) { return x === undefined || x === null ? "–" : (x >= 100 ? x.toFixed(0) : x.toFixed(2)); }
+
+function table() {
+  const groups = bySolver(runs());
+  const fams = ["all", ...DATA.families];
+  let html = "<tr><th>Solver</th><th>Commit</th>" + fams.map(f => `<th>${f === "all" ? "PAR-2" : f}</th><th>solved</th>`).join("") + "</tr>";
+  const best = {};
+  for (const f of fams) best[f] = Math.min(...Object.values(groups).map(rs => (rs[rs.length - 1].scores[f] || {}).par2 ?? Infinity));
+  for (const [solver, rs] of Object.entries(groups)) {
+    const last = rs[rs.length - 1];
+    html += `<tr><td>${solver}</td><td><code>${last.label.slice(0, 8)}</code> ${last.commit_date.slice(0, 10)}${last.complete ? "" : " (running)"}</td>`;
+    for (const f of fams) {
+      const s = last.scores[f];
+      html += s ? `<td class="${s.par2 === best[f] ? "best" : ""}">${fmt(s.par2)}</td><td>${s.solved}/${s.total}</td>` : "<td>–</td><td>–</td>";
+    }
+    html += "</tr>";
+  }
+  $("table").innerHTML = Object.keys(groups).length ? html : '<tr><td class="empty">No run on this machine.</td></tr>';
+}
+
+function plot() {
+  const family = $("family").value;
+  const groups = bySolver(runs());
+  const last = +$("last").value;
+  let traces = [], layout = { margin: { t: 20, r: 20 }, showlegend: true, legend: { orientation: "h", y: -0.2 } };
+  if (view === "history") {
+    // One point per commit, in the order of the commit dates, named by the commit
+    const name = r => r.label.slice(0, 8) + " " + r.commit_date.slice(5, 10);
+    const order = [];
+    for (const [solver, rs] of Object.entries(groups)) {
+      const shown = rs.filter(r => r.scores[family]).slice(-last);
+      for (const r of shown) order.push([r.commit_date, name(r)]);
+      traces.push({ name: solver, mode: "lines+markers", x: shown.map(name), y: shown.map(r => r.scores[family].par2),
+        text: shown.map(r => r.scores[family].solved + "/" + r.scores[family].total + " solved"),
+        hovertemplate: "%{x}<br>PAR-2 %{y:.2f} s, %{text}<extra>" + solver + "</extra>" });
+    }
+    order.sort();
+    layout.xaxis = { title: { text: "commit" }, type: "category", categoryorder: "array", categoryarray: [...new Set(order.map(o => o[1]))] };
+    layout.yaxis = { title: { text: "PAR-2 (s)" }, rangemode: "tozero" };
+  } else {
+    const choice = $("cactus-solver").value;
+    const chosen = choice === "*" ? Object.values(groups).map(rs => rs[rs.length - 1]) : (groups[choice] || []).slice(-last);
+    for (const r of chosen) {
+      const s = r.scores[family];
+      if (!s) continue;
+      traces.push({ name: choice === "*" ? r.solver : r.label.slice(0, 8) + " " + r.commit_date.slice(0, 10), mode: "lines",
+        x: s.cactus.map((_, i) => i + 1), y: s.cactus, hovertemplate: "%{x} solved within %{y:.2f} s<extra></extra>" });
+    }
+    layout.xaxis = { title: { text: "queries solved" } };
+    layout.yaxis = { title: { text: "time (s)" }, type: "log" };
+  }
+  Plotly.react("plot", traces, layout, { displaylogo: false, responsive: true });
+}
+
+function refresh() {
+  const solvers = Object.keys(bySolver(runs()));
+  const current = $("cactus-solver").value;
+  $("cactus-solver").innerHTML = '<option value="*">every solver, last commit</option>' + solvers.map(s => `<option>${s}</option>`).join("");
+  if ([...$("cactus-solver").options].some(o => o.value === current)) $("cactus-solver").value = current;
+  table();
+  plot();
+}
+
+function setView(v) {
+  view = v;
+  $("history").classList.toggle("on", v === "history");
+  $("cactus").classList.toggle("on", v === "cactus");
+  $("cactus-solver-label").style.display = v === "cactus" ? "" : "none";
+  plot();
+}
+
+const machines = Object.keys(DATA.machines).sort();
+$("machine").innerHTML = machines.map(m => `<option>${m}</option>`).join("");
+if (DATA.default_machine) $("machine").value = DATA.default_machine;
+$("family").innerHTML = '<option value="all">all</option>' + DATA.families.map(f => `<option>${f}</option>`).join("");
+for (const id of ["machine", "partial"]) $(id).onchange = refresh;
+for (const id of ["family", "last", "cactus-solver"]) $(id).onchange = plot;
+$("history").onclick = () => setView("history");
+$("cactus").onclick = () => setView("cactus");
+refresh();
+</script>
+</body>
+</html>

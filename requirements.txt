@@ -1,0 +1,5 @@
+# What the scripts need, besides Python 3.10+ and git: tomli before 3.11, plotly for the report,
+# pytest for the tests.
+tomli; python_version < "3.11"
+plotly
+pytest

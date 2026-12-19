@@ -1,0 +1,27 @@
+{
+  "solver": "ganak",
+  "commit": "52dee44282b25a52a740639cab8c0f48c8acc5ca",
+  "commit_date": "2026-12-04T16:27:42+01:00",
+  "dirty": false,
+  "machine": "pinac44",
+  "cpu": "12th Gen Intel(R) Core(TM) i7-12700",
+  "cores": 20,
+  "timeout": 600.0,
+  "memory_mb": 6000,
+  "jobs": 10,
+  "command": "build/ganak --mode 7 {input}",
+  "input": "mcc",
+  "families": [
+    "bayesian-networks",
+    "probabilistic-graphs"
+  ],
+  "limit": null,
+  "partial": false,
+  "queries": 8052,
+  "manifest": "51af6521252ce808",
+  "bench_commit": "88d5352e75894a661bdd691b149e68649cc1d533",
+  "toolchain": "2f685050fd86",
+  "started": "2026-12-19T17:43:59+00:00",
+  "complete": true,
+  "finished": "2026-12-19T22:19:05+00:00"
+}

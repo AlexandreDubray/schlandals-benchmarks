@@ -37,15 +37,21 @@ parse  = "json"
 # d4 (Lagniez and Marquis, "An improved decision-DNNF compiler", IJCAI 2017), the counter of its
 # demo, linked dynamically against the libraries of the toolchain. It needs the library of
 # PaToH, a hypergraph partitioner that is not in its repository (a binary distribution, free for
-# research): download it from https://faculty.cc.gatech.edu/~umit/software.html and set PATOH_LIB
-# to the absolute path of its libpatoh.a before the first run. It reserves 4 GB for its cache at
+# research): download its Linux x86_64 version (not i386) from
+# https://faculty.cc.gatech.edu/~umit/software.html and set PATOH_LIB to the absolute path of its
+# libpatoh.a before the first run. It reserves 4 GB for its cache at
 # start: give it a memory limit (--memory) of 8 GB or more.
 [[solver]]
 name   = "d4"
 repo   = "https://github.com/crillab/d4v2.git"
 commit = "15eff31962466804a48374826b9e5a746fc2766e"
 build  = """
-cp "${PATOH_LIB:?download PaToH and set PATOH_LIB to its libpatoh.a}" 3rdParty/patoh/libpatoh.a
+: "${PATOH_LIB:?download PaToH and set PATOH_LIB to its libpatoh.a}"
+OBJDUMP="$(command -v objdump || command -v x86_64-conda-linux-gnu-objdump || true)"
+if [ -n "$OBJDUMP" ] && ! "$OBJDUMP" -f "$PATOH_LIB" | grep -q "elf64-x86-64"; then
+    echo "$PATOH_LIB is not a 64-bit library: download PaToH for Linux x86_64" >&2; exit 1
+fi
+cp "$PATOH_LIB" 3rdParty/patoh/libpatoh.a
 ./build.sh -s
 cd demo/counter && make c -j"$(nproc)" CFLAGS="-O3 -DNDEBUG"
 """

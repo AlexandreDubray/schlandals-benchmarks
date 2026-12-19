@@ -298,10 +298,13 @@ def test_a_build_sees_the_toolchain_only(tmp_path):
     target = str(tmp_path / "tc")
     os.makedirs(os.path.join(target, "bin"))
     open(os.path.join(target, "bin", "g++"), "w").close()
-    env = toolchain.build_environment(target, {"PATH": "/usr/bin", "CONDA_PREFIX": "/opt/conda", "VIRTUAL_ENV": "/v"})
+    env = toolchain.build_environment(target, {"PATH": "/usr/bin", "CONDA_PREFIX": "/opt/conda", "VIRTUAL_ENV": "/v",
+                                               "CPPFLAGS": "-I/opt/conda/include", "LDFLAGS": "-L/opt/conda/lib",
+                                               "LD_LIBRARY_PATH": "/opt/conda/lib", "CC": "/opt/conda/bin/gcc"})
     assert env["PATH"].split(os.pathsep)[0] == os.path.join(target, "bin")
     assert env["CPATH"] == os.path.join(target, "include")
-    assert f"-Wl,-rpath,{os.path.join(target, 'lib')}" in env["LDFLAGS"]
+    assert env["LDFLAGS"] == f"-L{os.path.join(target, 'lib')} -Wl,-rpath,{os.path.join(target, 'lib')}"
+    assert "CPPFLAGS" not in env and "LD_LIBRARY_PATH" not in env
     assert env["CXX"] == os.path.join(target, "bin", "g++") and "CC" not in env
     assert "CONDA_PREFIX" not in env and "VIRTUAL_ENV" not in env
     assert env["CMAKE_POLICY_VERSION_MINIMUM"] == "3.5"

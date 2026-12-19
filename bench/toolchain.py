@@ -9,7 +9,9 @@ The builds do not activate it (activation would add conda's own compilation flag
 `-O2 -march=nocona`, to every solver): they get its programs first in `PATH`, its headers and
 libraries in `CPATH` and `LIBRARY_PATH`, its prefix in `CMAKE_PREFIX_PATH`, and an rpath to its
 libraries in `LDFLAGS`, so that the programs built run without it. `CONDA_PREFIX` and
-`VIRTUAL_ENV` are removed, so that the builds see this environment only, and
+`VIRTUAL_ENV` are removed, and so are the paths and flags of the shell (`CPPFLAGS`, `LDFLAGS`,
+`LD_LIBRARY_PATH`, ..., which an active conda environment sets), so that the builds see this
+environment only, and
 `CMAKE_POLICY_VERSION_MINIMUM` lets CMake 4 configure the projects written for a CMake older than
 3.5.
 
@@ -101,9 +103,18 @@ def _without_environments(env):
     return env
 
 
+# Variables of the shell that would point a build at other headers, libraries or flags (an active
+# conda environment sets several of them): a build gets the toolchain's only
+_FOREIGN = ("CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH", "LIBRARY_PATH", "LD_LIBRARY_PATH",
+            "CMAKE_PREFIX_PATH", "PKG_CONFIG_PATH", "CFLAGS", "CXXFLAGS", "CPPFLAGS", "LDFLAGS",
+            "CC", "CXX")
+
+
 def build_environment(target, base=None):
     """The environment variables of a build with the toolchain at `target`"""
     env = _without_environments(base if base is not None else os.environ)
+    for variable in _FOREIGN:
+        env.pop(variable, None)
     bin_dir, include, lib = (os.path.join(target, d) for d in ("bin", "include", "lib"))
 
     def prepend(variable, value):
@@ -114,7 +125,7 @@ def build_environment(target, base=None):
     prepend("LIBRARY_PATH", lib)
     prepend("CMAKE_PREFIX_PATH", target)
     prepend("PKG_CONFIG_PATH", os.path.join(lib, "pkgconfig"))
-    env["LDFLAGS"] = f"-L{lib} -Wl,-rpath,{lib}" + (" " + env["LDFLAGS"] if env.get("LDFLAGS") else "")
+    env["LDFLAGS"] = f"-L{lib} -Wl,-rpath,{lib}"
     for variable, name in (("CC", "gcc"), ("CXX", "g++")):
         compiler = os.path.join(bin_dir, name)
         if os.path.exists(compiler):

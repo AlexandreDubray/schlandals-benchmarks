@@ -1,6 +1,10 @@
 # The solvers of the benchmarks (see bench/solvers.py). A configuration of a solver is another
 # entry with the same repository and commit: they share one build. To benchmark a new commit,
 # change `commit` and run again; the results of the old one stay.
+#
+# The builds use the toolchain (toolchain/environment.yml: compilers, Rust, boost, GMP, MPFR,
+# FLINT, ...), a conda environment that `bench run` creates the first time: a server needs only
+# conda, mamba or micromamba, and no root.
 
 [[solver]]
 name   = "schlandals"
@@ -9,7 +13,7 @@ commit = "main"
 build  = """
 python3 -m venv .venv
 .venv/bin/pip install --quiet maturin
-env -u CONDA_PREFIX VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" maturin develop --release --quiet
+VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" maturin develop --release --quiet
 """
 run    = ".venv/bin/python {driver} {input} {query}"
 driver = "drivers/run_schlandals.py"
@@ -23,7 +27,7 @@ commit = "main"
 build  = """
 python3 -m venv .venv
 .venv/bin/pip install --quiet maturin
-env -u CONDA_PREFIX VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" maturin develop --release --quiet
+VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" maturin develop --release --quiet
 """
 run    = ".venv/bin/python {driver} {input} {query} --clause-learning"
 driver = "drivers/run_schlandals.py"
@@ -31,27 +35,28 @@ input  = "native"
 parse  = "json"
 
 # d4 (Lagniez and Marquis, "An improved decision-DNNF compiler", IJCAI 2017), the counter of its
-# demo. It needs the library of PaToH, a hypergraph partitioner that is not in its repository
-# (a binary distribution, free for research): download it from
-# https://faculty.cc.gatech.edu/~umit/software.html and set PATOH_LIB to its libpatoh.a before
-# the first run. It also needs boost (program_options), GMP, cmake and ninja. It reserves 4 GB for
-# its cache at start: give it a memory limit (--memory) of 8 GB or more.
+# demo, linked dynamically against the libraries of the toolchain. It needs the library of
+# PaToH, a hypergraph partitioner that is not in its repository (a binary distribution, free for
+# research): download it from https://faculty.cc.gatech.edu/~umit/software.html and set PATOH_LIB
+# to the absolute path of its libpatoh.a before the first run. It reserves 4 GB for its cache at
+# start: give it a memory limit (--memory) of 8 GB or more.
 [[solver]]
 name   = "d4"
 repo   = "https://github.com/crillab/d4v2.git"
 commit = "15eff31962466804a48374826b9e5a746fc2766e"
 build  = """
 cp "${PATOH_LIB:?download PaToH and set PATOH_LIB to its libpatoh.a}" 3rdParty/patoh/libpatoh.a
-cd demo/counter && ./build.sh -s
+./build.sh -s
+cd demo/counter && make c -j"$(nproc)" CFLAGS="-O3 -DNDEBUG"
 """
-run    = "demo/counter/build/counter_static -i {input}"
+run    = "demo/counter/build/counter -i {input}"
 input  = "mcc"
 parse  = 'regex:^s ([0-9.eE+-]+)\s*$'
 
 # Ganak (Sharma, Roy, Soos and Meel, IJCAI 2019; Ganak2, CAV 2025), counting with MPFR floating
-# point (--mode 7), as d4 counts with floats. It needs GMP, MPFR and FLINT 3; its other
-# dependencies are fetched by cmake. With a FLINT older than 3.2 (Ubuntu 24.04 has 3.0), the
-# program does not link FLINT by itself: the extra libraries below do it.
+# point (--mode 7), as d4 counts with floats. GMP, MPFR and FLINT come from the toolchain; its
+# other dependencies are fetched by cmake (from GitHub). The extra libraries link FLINT where
+# cmake does not (FLINT before 3.2).
 [[solver]]
 name   = "ganak"
 repo   = "https://github.com/meelgroup/ganak.git"

@@ -21,7 +21,7 @@ import tempfile
 import threading
 import time
 
-from . import ROOT, families, solvers
+from . import ROOT, families, solvers, toolchain
 
 STATUSES = ("solved", "timeout", "memout", "error")
 _MEMORY = re.compile(r"memory|alloc|MemoryError", re.IGNORECASE)
@@ -158,7 +158,14 @@ def run(solver_names, family_names=None, limit=None, timeout=600, memory_mb=None
             "queries": len(qs),
             "manifest": families.manifest_hash(qs),
             "bench_commit": bench_commit(),
+            "toolchain": build.toolchain or None,
         }
+        if build.toolchain:
+            # The exact packages of the toolchain, next to the results it made
+            locks = os.path.join(results, machine, "toolchains")
+            os.makedirs(locks, exist_ok=True)
+            with open(os.path.join(locks, build.toolchain + ".txt"), "w") as f:
+                f.write(toolchain.lock(toolchain.prefix(cache))[1])
         done = set()
         if os.path.exists(stem + ".json"):
             with open(stem + ".json") as f:

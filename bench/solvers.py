@@ -11,6 +11,7 @@ Every solver is described the same way, Schlandals included:
     driver = "drivers/x.py"        # optional, a script of this repository ({driver})
     input  = "native"              # the input format, from the family (see bench.families)
     parse  = "json"                # how to read the value: "json" or "regex:<pattern>"
+    toolchain = true               # build with the toolchain (bench.toolchain; the default)
 
 Two solvers with the same repository, commit and build (two configurations of Schlandals) share
 one build. With `path`, the checkout is built in place, at whatever it holds: its HEAD commit,
@@ -31,7 +32,7 @@ try:
 except ImportError:  # Python 3.10
     import tomli as tomllib
 
-from . import ROOT
+from . import ROOT, toolchain as toolchains
 
 
 @dataclasses.dataclass
@@ -45,6 +46,7 @@ class Solver:
     path: str = ""
     commit: str = ""
     driver: str = ""
+    toolchain: bool = True
 
     def __post_init__(self):
         if bool(self.repo) == bool(self.path):
@@ -82,6 +84,7 @@ class Build:
     commit: str
     date: str
     dirty: bool
+    toolchain: str = ""  # the hash of the lock of the toolchain it was built with, if any
 
     @property
     def label(self):
@@ -94,17 +97,22 @@ def _git(directory, *args):
 
 def build(solver, cache, log=print):
     """Checks out and builds `solver` (once per commit), and returns its build"""
+    env, toolchain_hash, spec = None, "", ""
+    if solver.build and solver.toolchain:
+        target = toolchains.ensure(cache, log=log)
+        env = toolchains.build_environment(target)
+        toolchain_hash = toolchains.lock(target)[0]
+        spec = toolchains.spec_hash()
     if solver.path:
         directory = os.path.abspath(os.path.expanduser(solver.path))
         dirty = bool(_git(directory, "status", "--porcelain", "--untracked-files=no"))
         if solver.build:
             log(f"building {solver.name} in {directory}")
-            subprocess.run(solver.build, shell=True, cwd=directory, check=True, executable="/bin/bash")
+            subprocess.run(solver.build, shell=True, cwd=directory, check=True, executable="/bin/bash", env=env)
     else:
         # A clone of the repository, fetched at each run, resolves the commit (a hash, a tag or a
         # branch, then its current head); each commit is built once, in its own checkout
-        key = hashlib.sha256(f"{solver.repo}|{solver.build}".encode()).hexdigest()[:12]
-        mirror = os.path.join(cache, "repos", key)
+        mirror = os.path.join(cache, "repos", hashlib.sha256(solver.repo.encode()).hexdigest()[:12])
         if not os.path.isdir(os.path.join(mirror, ".git")):
             log(f"cloning {solver.repo}")
             subprocess.run(["git", "clone", "--quiet", solver.repo, mirror], check=True)
@@ -119,6 +127,8 @@ def build(solver, cache, log=print):
                 continue
         if commit is None:
             raise SystemExit(f"solver {solver.name}: no commit {solver.commit!r} in {solver.repo}")
+        # A build is made again with another build command or another toolchain
+        key = hashlib.sha256(f"{solver.repo}|{solver.build}|{spec}".encode()).hexdigest()[:12]
         directory = os.path.join(cache, "builds", key, commit)
         marker = os.path.join(directory, ".bench-built")
         if not os.path.exists(marker):
@@ -127,12 +137,12 @@ def build(solver, cache, log=print):
             _git(directory, "checkout", "--quiet", commit)
             log(f"building {solver.name} at {commit[:12]}")
             if solver.build:
-                subprocess.run(solver.build, shell=True, cwd=directory, check=True, executable="/bin/bash")
+                subprocess.run(solver.build, shell=True, cwd=directory, check=True, executable="/bin/bash", env=env)
             open(marker, "w").close()
         dirty = False
     commit = _git(directory, "rev-parse", "HEAD")
     date = _git(directory, "log", "-1", "--format=%cI", "HEAD")
-    return Build(directory, commit, date, dirty)
+    return Build(directory, commit, date, dirty, toolchain_hash)
 
 
 def command(solver, input_path, query):

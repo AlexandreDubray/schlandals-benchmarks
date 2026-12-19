@@ -3,7 +3,9 @@
 import argparse
 import sys
 
-from . import check, report, results, run
+import os
+
+from . import ROOT, check, report, results, run, toolchain
 
 
 def main(argv=None):
@@ -20,6 +22,7 @@ def main(argv=None):
     p = sub.add_parser("check", help="check that the solved values agree across runs")
     p.add_argument("--tolerance", type=float, default=1e-6)
     p.add_argument("--machine", help="only the runs of this machine")
+    sub.add_parser("toolchain", help="create the toolchain that builds the solvers (toolchain/environment.yml)")
     p = sub.add_parser("report", help="write the static site")
     p.add_argument("--out", help="the folder of the site (site/)")
     args = parser.parse_args(argv)
@@ -43,6 +46,8 @@ def main(argv=None):
                 print(f"    {value!r:>24}  {name}")
         print(f"{len(found)} queries whose values disagree, over {len(runs)} runs")
         return 1 if found else 0
+    elif args.command == "toolchain":
+        print(toolchain.ensure(os.path.join(ROOT, ".cache")))
     elif args.command == "report":
         print(report.write(args.out))
     return 0

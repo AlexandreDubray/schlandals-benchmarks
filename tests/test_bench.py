@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from bench import ROOT, check, families, report, results, run, solvers
+from bench import ROOT, check, families, report, results, run, solvers, toolchain
 
 
 def some(family, step):
@@ -198,7 +198,7 @@ def test_a_solver_from_a_repository_is_built_once_per_commit(tmp_path):
     git = ["git", "-C", s.path, "-c", "user.name=t", "-c", "user.email=t@t"]
     branch = subprocess.run(["git", "-C", s.path, "branch", "--show-current"], capture_output=True, text=True).stdout.strip()
     remote = solvers.Solver(name="r", repo=s.path, commit=branch, run=s.run, input="native", parse="json",
-                            build="echo built >> built.txt")
+                            build="echo built >> built.txt", toolchain=False)
     cache = str(tmp_path / "cache")
     first = solvers.build(remote, cache, log=lambda *_: None)
     assert solvers.build(remote, cache, log=lambda *_: None).directory == first.directory
@@ -251,3 +251,79 @@ def test_fractions_are_read_as_values():
 def test_files_next_to_the_machines_are_ignored(tmp_path):
     (tmp_path / ".gitkeep").write_text("")
     assert results.load(str(tmp_path)) == []
+
+
+# -- the toolchain -----------------------------------------------------------------------------
+
+FAKE_CONDA = """#!/bin/sh
+# A stand-in for conda: records its calls, and makes an environment with bin/ and lib/
+echo "$@" >> "$(dirname "$0")/calls"
+if [ "$1" = "env" ]; then
+    mkdir -p "$4/bin" "$4/lib" "$4/include"
+elif [ "$1" = "list" ]; then
+    echo "@EXPLICIT"; echo "https://conda.anaconda.org/conda-forge/fake-1.0.conda"
+fi
+"""
+
+
+@pytest.fixture
+def fake_conda(tmp_path, monkeypatch):
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    conda = tools / "conda"
+    conda.write_text(FAKE_CONDA)
+    conda.chmod(0o755)
+    monkeypatch.setenv("CONDA_EXE", str(conda))
+    environment = tmp_path / "environment.yml"
+    environment.write_text("dependencies: [gmp]\n")
+    monkeypatch.setattr(toolchain, "ENVIRONMENT", str(environment))
+    return tools / "calls", environment
+
+
+def test_the_toolchain_is_created_once_and_again_when_its_environment_changes(tmp_path, fake_conda):
+    calls, environment = fake_conda
+    cache = str(tmp_path / "cache")
+    target = toolchain.ensure(cache, str(environment), log=lambda *_: None)
+    assert os.path.isdir(os.path.join(target, "bin"))
+    assert toolchain.ensure(cache, str(environment), log=lambda *_: None) == target
+    assert sum(line.startswith("env create") for line in open(calls)) == 1
+    lock_hash, text = toolchain.lock(target)
+    assert "fake-1.0" in text and len(lock_hash) == 12
+    environment.write_text("dependencies: [gmp, mpfr]\n")
+    toolchain.ensure(cache, str(environment), log=lambda *_: None)
+    assert sum(line.startswith("env create") for line in open(calls)) == 2
+
+
+def test_a_build_sees_the_toolchain_only(tmp_path):
+    target = str(tmp_path / "tc")
+    os.makedirs(os.path.join(target, "bin"))
+    open(os.path.join(target, "bin", "g++"), "w").close()
+    env = toolchain.build_environment(target, {"PATH": "/usr/bin", "CONDA_PREFIX": "/opt/conda", "VIRTUAL_ENV": "/v"})
+    assert env["PATH"].split(os.pathsep)[0] == os.path.join(target, "bin")
+    assert env["CPATH"] == os.path.join(target, "include")
+    assert f"-Wl,-rpath,{os.path.join(target, 'lib')}" in env["LDFLAGS"]
+    assert env["CXX"] == os.path.join(target, "bin", "g++") and "CC" not in env
+    assert "CONDA_PREFIX" not in env and "VIRTUAL_ENV" not in env
+    assert env["CMAKE_POLICY_VERSION_MINIMUM"] == "3.5"
+
+
+def test_solvers_are_built_with_the_toolchain_and_again_when_it_changes(tmp_path, fake_conda, monkeypatch):
+    calls, environment = fake_conda
+    s = fake(tmp_path, "tc", 'print(\'{"value": 1.0}\')\n')
+    remote = solvers.Solver(name="r", repo=s.path, commit="HEAD", run=s.run, input="native", parse="json",
+                            build='echo "$BENCH_TOOLCHAIN" > toolchain.txt')
+    cache = str(tmp_path / "cache")
+    first = solvers.build(remote, cache, log=lambda *_: None)
+    assert open(os.path.join(first.directory, "toolchain.txt")).read().strip() == toolchain.prefix(cache)
+    assert first.toolchain == toolchain.lock(toolchain.prefix(cache))[0]
+    environment.write_text("dependencies: [gmp, flint]\n")
+    second = solvers.build(remote, cache, log=lambda *_: None)
+    assert second.directory != first.directory and second.commit == first.commit
+
+
+def test_a_toolchain_needs_conda(monkeypatch, tmp_path):
+    monkeypatch.delenv("CONDA_EXE", raising=False)
+    monkeypatch.delenv("MAMBA_EXE", raising=False)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    with pytest.raises(SystemExit, match="conda, mamba or micromamba"):
+        toolchain.conda_executable()

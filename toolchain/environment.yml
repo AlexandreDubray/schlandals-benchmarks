@@ -1,0 +1,22 @@
+# What building the solvers needs, from conda-forge, installed without root in .cache/toolchain
+# by `python -m bench toolchain` (or by the first `bench run` that builds a solver). Changing this
+# file makes a new environment, and rebuilds the solvers with it. The exact packages of each
+# environment are recorded in results/<machine>/toolchains/ (see bench/toolchain.py).
+name: schlandals-bench
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12        # Schlandals' Python package and its driver
+  - rust>=1.88         # Schlandals
+  - gcc=13             # C and C++ compilers, as gcc and g++
+  - gxx=13
+  - make
+  - cmake>=3.24,<4    # CMake 4 dropped the projects written for CMake < 3.5 (d4's dependencies)
+  - ninja
+  - pkg-config
+  - libboost-devel     # d4: boost program_options and multiprecision
+  - gmp                # d4 and Ganak
+  - mpfr               # Ganak
+  - libflint>=3        # Ganak
+  - zlib
+  - zstd

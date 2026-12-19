@@ -27,8 +27,13 @@ commits, cactus plots).
 
 ## Running
 
-Python 3.10 or later (`pip install -r requirements.txt`), and git. Building Schlandals needs a
-Rust toolchain.
+Python 3.10 or later (`pip install -r requirements.txt`), git, and conda, mamba or micromamba
+(micromamba needs no root). Nothing else: the compilers and libraries that build the solvers
+(Rust, gcc, cmake, boost, GMP, MPFR, FLINT, ...) are in `toolchain/environment.yml`, a conda
+environment that `python -m bench toolchain`, or the first run that builds a solver, creates in
+`.cache/toolchain/`. Every server then builds with the same versions; the exact packages of a
+toolchain are kept in `results/<machine>/toolchains/`, and the results of a run name the toolchain
+that built its solver. Changing `environment.yml` makes a new toolchain and rebuilds the solvers.
 
 ```
 python -m bench run --solvers schlandals --timeout 600 --memory 16000 --jobs 4

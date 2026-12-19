@@ -51,6 +51,8 @@ def load(results=None):
         if not os.path.isdir(os.path.join(results, machine)):
             continue
         for solver in sorted(os.listdir(os.path.join(results, machine))):
+            if solver == "toolchains":  # the locks of the toolchains (bench.toolchain)
+                continue
             directory = os.path.join(results, machine, solver)
             if not os.path.isdir(directory):
                 continue

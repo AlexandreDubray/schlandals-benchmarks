@@ -9,7 +9,7 @@ commit = "main"
 build  = """
 python3 -m venv .venv
 .venv/bin/pip install --quiet maturin
-VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" maturin develop --release --quiet
+env -u CONDA_PREFIX VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" maturin develop --release --quiet
 """
 run    = ".venv/bin/python {driver} {input} {query}"
 driver = "drivers/run_schlandals.py"
@@ -23,7 +23,7 @@ commit = "main"
 build  = """
 python3 -m venv .venv
 .venv/bin/pip install --quiet maturin
-VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" maturin develop --release --quiet
+env -u CONDA_PREFIX VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" maturin develop --release --quiet
 """
 run    = ".venv/bin/python {driver} {input} {query} --clause-learning"
 driver = "drivers/run_schlandals.py"

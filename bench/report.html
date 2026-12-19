@@ -17,9 +17,9 @@
   th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
   th { background: #f6f6f6; font-weight: 600; }
   td.best { font-weight: 700; }
+  th.group { text-align: center; border-bottom: 1px solid #ccc; }
+  th.first, td.first { border-left: 1px solid #ddd; }
   code { font-size: 0.85rem; }
-  .toggle button { font-size: 0.9rem; padding: 0.25rem 0.7rem; border: 1px solid #bbb; background: #fff; cursor: pointer; }
-  .toggle button.on { background: #333; color: #fff; border-color: #333; }
   #plot { height: 460px; }
   .empty { color: #888; font-style: italic; }
 </style>
@@ -38,16 +38,15 @@ Times are compared on one machine only.</p>
 <table id="table"></table>
 
 <div class="controls">
-  <span class="toggle"><button id="history" class="on">PAR-2 over the commits</button><button id="cactus">Cactus</button></span>
-  <label id="cactus-solver-label" style="display:none">Solver <select id="cactus-solver"></select></label>
-  <label id="last-label">Last <select id="last"><option>10</option><option>20</option><option selected>50</option><option value="1000">all</option></select> commits</label>
+  <strong>Cactus plot</strong>
+  <label>Solver <select id="cactus-solver"></select></label>
+  <label>Last <select id="last"><option>10</option><option>20</option><option selected>50</option><option value="1000">all</option></select> commits</label>
 </div>
 <div id="plot"></div>
 
 <script>
 const DATA = /*DATA*/null;
 const $ = id => document.getElementById(id);
-let view = "history";
 
 function runs() {
   const all = DATA.machines[$("machine").value] || [];
@@ -66,7 +65,10 @@ function fmt(x) { return x === undefined || x === null ? "–" : (x >= 100 ? x.t
 function table() {
   const groups = bySolver(runs());
   const fams = ["all", ...DATA.families];
-  let html = "<tr><th>Solver</th><th>Commit</th>" + fams.map(f => `<th>${f === "all" ? "PAR-2" : f}</th><th>solved</th>`).join("") + "</tr>";
+  const title = f => f === "all" ? "All queries" : f.replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
+  let html = '<tr><th rowspan="2">Solver</th><th rowspan="2">Commit</th>'
+    + fams.map(f => `<th colspan="2" class="group">${title(f)}</th>`).join("") + "</tr><tr>"
+    + fams.map(() => '<th class="first">PAR-2 (s)</th><th>solved</th>').join("") + "</tr>";
   const best = {};
   for (const f of fams) best[f] = Math.min(...Object.values(groups).map(rs => (rs[rs.length - 1].scores[f] || {}).par2 ?? Infinity));
   for (const [solver, rs] of Object.entries(groups)) {
@@ -74,7 +76,7 @@ function table() {
     html += `<tr><td>${solver}</td><td><code>${last.label.slice(0, 8)}</code> ${last.commit_date.slice(0, 10)}${last.complete ? "" : " (running)"}</td>`;
     for (const f of fams) {
       const s = last.scores[f];
-      html += s ? `<td class="${s.par2 === best[f] ? "best" : ""}">${fmt(s.par2)}</td><td>${s.solved}/${s.total}</td>` : "<td>–</td><td>–</td>";
+      html += s ? `<td class="first${s.par2 === best[f] ? " best" : ""}">${fmt(s.par2)}</td><td>${s.solved}/${s.total}</td>` : '<td class="first">–</td><td>–</td>';
     }
     html += "</tr>";
   }
@@ -86,31 +88,35 @@ function plot() {
   const groups = bySolver(runs());
   const last = +$("last").value;
   let traces = [], layout = { margin: { t: 20, r: 20 }, showlegend: true, legend: { orientation: "h", y: -0.2 } };
-  if (view === "history") {
-    // One point per commit, in the order of the commit dates, named by the commit
-    const name = r => r.label.slice(0, 8) + " " + r.commit_date.slice(5, 10);
-    const order = [];
-    for (const [solver, rs] of Object.entries(groups)) {
-      const shown = rs.filter(r => r.scores[family]).slice(-last);
-      for (const r of shown) order.push([r.commit_date, name(r)]);
-      traces.push({ name: solver, mode: "lines+markers", x: shown.map(name), y: shown.map(r => r.scores[family].par2),
-        text: shown.map(r => r.scores[family].solved + "/" + r.scores[family].total + " solved"),
-        hovertemplate: "%{x}<br>PAR-2 %{y:.2f} s, %{text}<extra>" + solver + "</extra>" });
-    }
-    order.sort();
-    layout.xaxis = { title: { text: "commit" }, type: "category", categoryorder: "array", categoryarray: [...new Set(order.map(o => o[1]))] };
-    layout.yaxis = { title: { text: "PAR-2 (s)" }, rangemode: "tozero" };
-  } else {
+  {
     const choice = $("cactus-solver").value;
     const chosen = choice === "*" ? Object.values(groups).map(rs => rs[rs.length - 1]) : (groups[choice] || []).slice(-last);
+    let first = Infinity, limit = 0;
     for (const r of chosen) {
       const s = r.scores[family];
       if (!s) continue;
+      // The k-th fastest solved query: k of the queries are solved within its time. The curve
+      // goes on, flat, to the time limit of the run.
+      const x = [...s.cactus, r.timeout], y = [...s.cactus.map((_, i) => 100 * (i + 1) / s.total)];
+      y.push(y.length ? y[y.length - 1] : 0);
+      first = Math.min(first, ...s.cactus.slice(0, 1));
+      limit = Math.max(limit, r.timeout);
       traces.push({ name: choice === "*" ? r.solver : r.label.slice(0, 8) + " " + r.commit_date.slice(0, 10), mode: "lines",
-        x: s.cactus.map((_, i) => i + 1), y: s.cactus, hovertemplate: "%{x} solved within %{y:.2f} s<extra></extra>" });
+        line: { shape: "hv" }, x, y, text: y.map(v => `${Math.round(v * s.total / 100)}/${s.total}`),
+        hovertemplate: "%{y:.1f}% (%{text}) solved within %{x:.2f} s<extra></extra>" });
     }
-    layout.xaxis = { title: { text: "queries solved" } };
-    layout.yaxis = { title: { text: "time (s)" }, type: "log" };
+    // One labelled tick per power of 10, and unlabelled grid lines between them
+    layout.xaxis = { title: { text: "time (s)" }, type: "log", dtick: 1, tickformat: "~g",
+      minor: { showgrid: true, gridcolor: "#f3f3f3" } };
+    if (limit > 0) {
+      // From the fastest query to the time limit, which gets a tick of its own
+      const low = Math.log10(Number.isFinite(first) ? first : limit / 1000) - 0.05;
+      layout.xaxis.range = [low, Math.log10(limit)];
+      layout.shapes = [{ type: "line", x0: limit, x1: limit, y0: 0, y1: 100, line: { color: "#bbb", dash: "dot", width: 1 } }];
+      layout.annotations = [{ x: Math.log10(limit), y: 100, text: `time limit ${limit} s`, showarrow: false,
+        xanchor: "right", yanchor: "bottom", font: { size: 11, color: "#888" } }];
+    }
+    layout.yaxis = { title: { text: "queries solved (%)" }, range: [0, 100] };
   }
   Plotly.react("plot", traces, layout, { displaylogo: false, responsive: true });
 }
@@ -124,22 +130,12 @@ function refresh() {
   plot();
 }
 
-function setView(v) {
-  view = v;
-  $("history").classList.toggle("on", v === "history");
-  $("cactus").classList.toggle("on", v === "cactus");
-  $("cactus-solver-label").style.display = v === "cactus" ? "" : "none";
-  plot();
-}
-
 const machines = Object.keys(DATA.machines).sort();
 $("machine").innerHTML = machines.map(m => `<option>${m}</option>`).join("");
 if (DATA.default_machine) $("machine").value = DATA.default_machine;
 $("family").innerHTML = '<option value="all">all</option>' + DATA.families.map(f => `<option>${f}</option>`).join("");
 for (const id of ["machine", "partial"]) $(id).onchange = refresh;
 for (const id of ["family", "last", "cactus-solver"]) $(id).onchange = plot;
-$("history").onclick = () => setView("history");
-$("cactus").onclick = () => setView("cactus");
 refresh();
 </script>
 </body>

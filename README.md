@@ -2,8 +2,8 @@
 
 Benchmarks of [Schlandals](https://github.com/aia-uclouvain/schlandals) and of other model
 counters: the instances and their queries, the scripts that run them on a machine, the results of
-every run, by machine, solver and commit, and the page that shows them (PAR-2 scores over the
-commits, cactus plots).
+every run, by machine, solver and commit, and the page that shows them (PAR-2 scores and cactus
+plots).
 
 ## Layout
 

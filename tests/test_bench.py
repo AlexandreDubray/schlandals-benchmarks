@@ -188,6 +188,9 @@ def test_the_report_shows_the_runs_per_machine(tmp_path, monkeypatch):
     assert d["machines"]["m"][0]["scores"]["all"]["par2"] == 1.0
     page = open(index).read()
     assert "/*DATA*/" not in page and '"default_machine": "n"' in page
+    # The cactus plot: time on the x axis, the share of the queries solved on the y axis
+    assert 'title: { text: "queries solved (%)" }' in page and 'colspan="2" class="group"' in page
+    assert "PAR-2 over the commits" not in page
     assert os.path.exists(tmp_path / "site" / "plotly.min.js")
 
 

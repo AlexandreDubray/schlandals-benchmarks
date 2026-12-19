@@ -1,5 +1,5 @@
-"""The static site of the results: PAR-2 scores per machine and solver, their history over the
-commits, and cactus plots. `bench report` writes `site/` (index.html, data.json and plotly.js),
+"""The static site of the results: PAR-2 scores per machine and solver, and cactus plots (of the
+last commit of each solver, or of the commits of one). `bench report` writes `site/` (index.html, data.json and plotly.js),
 which the Pages workflow publishes."""
 
 import json

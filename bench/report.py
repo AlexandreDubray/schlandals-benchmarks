@@ -31,7 +31,10 @@ def data(runs):
             "jobs": meta.get("jobs"),
             "scores": {},
         }
-        for family in [None] + names:
+        # The total only for a run of every family: a solver that runs some of them is compared
+        # on those only
+        covers_all = set(meta.get("families", names)) >= set(names)
+        for family in ([None] if covers_all else []) + names:
             solved, total = run.solved(family)
             if total == 0:
                 continue

@@ -16,6 +16,7 @@ Every solver is described the same way, Schlandals included:
     input  = "native"              # the input format, from the family (see bench.families)
     parse  = "json"                # how to read the value: "json" or "regex:<pattern>"
     toolchain = true               # build with the toolchain (bench.toolchain; the default)
+    families = ["..."]             # optional, the only families it runs (all by default)
 
 Two solvers with the same repository, commit and build (two configurations of Schlandals) share
 one build. With `path`, the checkout is built in place, at whatever it holds: its HEAD commit,
@@ -52,6 +53,7 @@ class Solver:
     driver: str = ""
     memory: str = ""
     toolchain: bool = True
+    families: list = dataclasses.field(default_factory=list)
 
     def __post_init__(self):
         if bool(self.repo) == bool(self.path):

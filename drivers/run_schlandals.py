@@ -1,6 +1,6 @@
 """Runs one query with Schlandals, through its Python API, and prints one JSON line.
 
-    python drivers/run_schlandals.py <input> <query> [--branching in|out] [--caching hybrid|...]
+    python drivers/run_schlandals.py <input> <query> [--branching in|out|beam] [--caching hybrid|...]
         [--epsilon E] [--lds] [--approximate-subproblems] [--clause-learning] [--memory-limit MB]
 
 The line has the value (the estimate of the search), the bounds, the time to read the input and
@@ -22,7 +22,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("input")
     parser.add_argument("query")
-    parser.add_argument("--branching", choices=["in", "out"], default="in")
+    parser.add_argument("--branching", choices=["in", "out", "beam"], default="in")
     parser.add_argument("--caching", choices=["hybrid", "omit-binary", "omit-implicit"], default="hybrid")
     parser.add_argument("--epsilon", type=float, default=0.0)
     parser.add_argument("--lds", action="store_true")
@@ -31,7 +31,11 @@ def main(argv=None):
     parser.add_argument("--memory-limit", type=int, help="megabytes for the cache: emptied beyond (none)")
     args = parser.parse_args(argv)
     config = schlandals.SearchConfig(
-        branching={"in": schlandals.Branching.MIN_IN_DEGREE, "out": schlandals.Branching.MIN_OUT_DEGREE}[args.branching],
+        branching={
+            "in": schlandals.Branching.MIN_IN_DEGREE,
+            "out": schlandals.Branching.MIN_OUT_DEGREE,
+            "beam": schlandals.Branching.BEAM_FRONTIER,
+        }[args.branching],
         caching={
             "hybrid": schlandals.Caching.HYBRID,
             "omit-binary": schlandals.Caching.OMIT_BINARY,

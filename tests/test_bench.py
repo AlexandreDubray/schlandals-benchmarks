@@ -212,9 +212,42 @@ def test_the_schlandals_driver_takes_a_memory_limit(tmp_path):
     q = families.queries(["bayesian-networks"])[0]
     path, text = families.prepare(q, "native", str(tmp_path / "cache"))
     driver = os.path.join(ROOT, "drivers", "run_schlandals.py")
-    done = subprocess.run([sys.executable, driver, path, text, "--memory-limit", "100"], capture_output=True, text=True,
-                          check=True)
-    assert 0 <= json.loads(done.stdout)["value"] <= 1
+    values = []
+    for branching in ["in", "beam"]:
+        done = subprocess.run([sys.executable, driver, path, text, "--memory-limit", "100", "--branching", branching],
+                              capture_output=True, text=True, check=True)
+        values.append(json.loads(done.stdout)["value"])
+    assert 0 <= values[0] <= 1 and values[1] == pytest.approx(values[0], abs=1e-9)
+
+
+def test_a_solver_restricted_to_families_runs_only_them(tmp_path, monkeypatch):
+    s = dataclasses.replace(fake(tmp_path, "ok", 'import sys\nprint(\'{"value": 0.5}\')\n'),
+                            families=["probabilistic-graphs"])
+    monkeypatch.setattr(solvers, "load", lambda paths=None: {"ok": s})
+    kwargs = dict(limit=2, timeout=10, machine="m", cache=str(tmp_path / "cache"), results=str(tmp_path / "results"),
+                  log=lambda *_: None)
+    [path] = run.run(["ok"], None, **kwargs)
+    lines = [json.loads(line) for line in open(path)]
+    assert [r["family"] for r in lines] == ["probabilistic-graphs"] * 2
+    meta = json.load(open(path[: -len("l")]))
+    assert meta["families"] == ["probabilistic-graphs"] and meta["queries"] == 2
+    # Asked for other families only, it is skipped
+    assert run.run(["ok"], ["bayesian-networks"], **kwargs) == []
+    # An unknown family is refused
+    monkeypatch.setattr(solvers, "load", lambda paths=None: {"ok": dataclasses.replace(s, families=["nope"])})
+    with pytest.raises(SystemExit, match="nope"):
+        run.run(["ok"], None, **kwargs)
+
+
+def test_a_run_of_some_families_has_no_total():
+    graphs = make_run("a", "1", "2026-01-01", [1, 2])
+    for line in graphs.results.values():
+        line["family"] = "probabilistic-graphs"
+    graphs.meta["families"] = ["probabilistic-graphs"]
+    every = make_run("b", "1", "2026-01-01", [1, 2])
+    entries = {e["solver"]: e for e in report.data([graphs, every])["machines"]["m"]}
+    assert set(entries["a"]["scores"]) == {"probabilistic-graphs"}
+    assert "all" in entries["b"]["scores"]
 
 
 # -- results, check and report -----------------------------------------------------------------
@@ -400,3 +433,19 @@ def test_a_toolchain_needs_conda(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(SystemExit, match="conda, mamba or micromamba"):
         toolchain.conda_executable()
+
+
+def test_the_structure_of_queries_is_measured(tmp_path):
+    pytest.importorskip("schlandals")
+    driver = os.path.join(ROOT, "drivers", "structure.py")
+    out = tmp_path / "structure.csv"
+    subprocess.run([sys.executable, driver, "--families", "probabilistic-graphs", "--limit", "3", "--out", str(out)],
+                   check=True, capture_output=True)
+    import csv
+
+    rows = list(csv.DictReader(open(out)))
+    assert len(rows) == 3 and all(r["family"] == "probabilistic-graphs" for r in rows)
+    for r in rows:
+        assert int(r["distributions"]) > 0
+        # A width of the existential graph: at most its number of vertices
+        assert int(r["sweep_width"]) <= int(r["existential_variables"])

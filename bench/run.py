@@ -139,13 +139,22 @@ def run(solver_names, family_names=None, limit=None, timeout=600, memory_mb=None
     available = solvers.load()
     chosen = [available[name] for name in solver_names]
     selected = family_names or families.names()
-    qs = []
-    for family in selected:
-        family_queries = families.queries([family])
-        qs.extend(family_queries[:limit] if limit else family_queries)
-    partial = bool(limit) or set(selected) != set(families.names())
     written = []
     for solver in chosen:
+        unknown = set(solver.families) - set(families.names())
+        if unknown:
+            raise SystemExit(f"solver {solver.name}: no families {sorted(unknown)}")
+        # The families of the run that the solver runs; a run is partial when it leaves out some
+        # of the queries of its solver
+        mine = [f for f in selected if not solver.families or f in solver.families]
+        if not mine:
+            log(f"{solver.name} runs none of the families {selected}: skipped")
+            continue
+        qs = []
+        for family in mine:
+            family_queries = families.queries([family])
+            qs.extend(family_queries[:limit] if limit else family_queries)
+        partial = bool(limit) or set(mine) != set(solver.families or families.names())
         build = solvers.build(solver, cache, log=log)
         directory = os.path.join(results, machine, solver.name)
         os.makedirs(directory, exist_ok=True)
@@ -165,7 +174,7 @@ def run(solver_names, family_names=None, limit=None, timeout=600, memory_mb=None
             "command": solver.run,
             "memory_command": solver.memory or None,
             "input": solver.input,
-            "families": selected,
+            "families": mine,
             "limit": limit,
             "partial": partial,
             "queries": len(qs),

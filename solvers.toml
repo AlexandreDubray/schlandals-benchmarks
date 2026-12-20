@@ -4,7 +4,8 @@
 #
 # With a memory budget (`bench run --memory`), the arguments of `memory` give it to the solver
 # ({mb} megabytes; they go where `run` has {memory}, at its end otherwise), and the address space of
-# the process is limited to 1.2 times it.
+# the process is limited to 1.2 times it. `families` restricts a solver to some families (all by
+# default): its runs are compared on those only.
 #
 # The builds use the toolchain (toolchain/environment.yml: compilers, Rust, boost, GMP, MPFR,
 # FLINT, ...), a conda environment that `bench run` creates the first time: a server needs only
@@ -36,6 +37,22 @@ VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" maturin develop --release -
 """
 run    = ".venv/bin/python {driver} {input} {query} --clause-learning"
 memory = "--memory-limit {mb}"
+driver = "drivers/run_schlandals.py"
+input  = "native"
+parse  = "json"
+
+[[solver]]
+name   = "schlandals-beam"
+repo   = "https://github.com/aia-uclouvain/schlandals.git"
+commit = "main"
+build  = """
+python3 -m venv .venv
+.venv/bin/pip install --quiet maturin
+VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" maturin develop --release --quiet
+"""
+run    = ".venv/bin/python {driver} {input} {query} --branching beam"
+memory = "--memory-limit {mb}"
+families = ["probabilistic-graphs"]
 driver = "drivers/run_schlandals.py"
 input  = "native"
 parse  = "json"

@@ -49,12 +49,19 @@ the budget, for the solvers that take none (d4) and those that go beyond theirs.
 machine is named by its host name (`--machine` to choose another). Results are written as the
 queries end: an interrupted run, started again with the same settings, goes on where it stopped.
 `--families bayesian-networks` and `--limit 20` run a part of the queries; such a run is marked
-partial, and the page leaves it out of the comparisons by default.
+partial, and the page leaves it out of the comparisons by default. A solver can also be restricted
+to some families in `solvers.toml` (`families = [...]`): it runs only those, its runs are not
+partial for that, and the page compares it on those families only (no total).
 
 Times are wall-clock times of the solver's process, the same measure for every solver. Only runs
 of the same machine are compared, and for timings `--jobs` should stay at most half the physical
 cores. Commit the results (`results/`) to publish them: the Pages workflow builds the site at each
 push.
+
+`drivers/structure.py` measures the structure of the queries with Schlandals
+(`schlandals.structure`: the width of the order of the `BEAM_FRONTIER` branching), one CSV line
+per query, to relate the results to it. Run it
+with a Python that has the schlandals package, such as the one of a build in `.cache/builds/`.
 
 ## Fairness
 
@@ -73,7 +80,7 @@ variables changes the probability by that much.
 
 | Solver | Input | Value |
 |---|---|---|
-| `schlandals`, `schlandals-cl` | the native files, read by its Python API (`drivers/run_schlandals.py`) | its estimate |
+| `schlandals`, `schlandals-cl`, `schlandals-beam` | the native files, read by its Python API (`drivers/run_schlandals.py`) | its estimate |
 | `d4` | `mcc`: the format of the Model Counting Competition | its weighted count, in floating point: its version for the Model Counting Competition 2024, with its fixed configuration |
 | `ganak` | `mcc` | its weighted count, in MPFR floating point (`--mode 7`) |
 

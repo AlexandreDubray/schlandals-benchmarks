@@ -1,7 +1,10 @@
 """Running the queries of the families with solvers, and recording the results.
 
 Each query runs in its own process, in its own process group, with a wall-clock time limit and a
-memory limit (the address space, RLIMIT_AS). The time of a query is the wall-clock time of that
+memory budget. The budget is given to the solvers that take one (the `memory` arguments of a
+solver: most limit their cache with it), and the address space of the process (RLIMIT_AS) is
+limited to `ADDRESS_SPACE_FACTOR` times the budget, for the solvers that take none, or that go
+beyond theirs (a budget may cover only the cache). The time of a query is the wall-clock time of that
 process, the same measure for every solver; the solver may report its own times too. Results go
 to `results/<machine>/<solver>/<commit>.jsonl`, one line per query, written as the queries end, so
 that an interrupted run is resumed where it stopped; `<commit>.json` describes the run.
@@ -10,6 +13,7 @@ that an interrupted run is resumed where it stopped; `<commit>.json` describes t
 import concurrent.futures
 import datetime
 import json
+import math
 import os
 import platform
 import re
@@ -24,6 +28,7 @@ import time
 from . import ROOT, families, solvers, toolchain
 
 STATUSES = ("solved", "timeout", "memout", "error")
+ADDRESS_SPACE_FACTOR = 1.2
 _MEMORY = re.compile(r"memory|alloc|MemoryError", re.IGNORECASE)
 
 
@@ -43,8 +48,14 @@ def cpu_model():
     return platform.processor() or platform.machine()
 
 
+def address_space_mb(memory_mb):
+    """The limit of the address space of a query, in megabytes, for a memory budget (None: none)"""
+    return math.ceil(ADDRESS_SPACE_FACTOR * memory_mb) if memory_mb else None
+
+
 def run_one(argv, cwd, timeout, memory_mb):
-    """Runs `argv` with the limits: (status, wall-clock seconds, stdout, stderr, peak RSS in MB)"""
+    """Runs `argv` with the limits, the address space at most `memory_mb` megabytes: (status,
+    wall-clock seconds, stdout, stderr, peak RSS in MB)"""
 
     def limits():
         if memory_mb:
@@ -91,8 +102,8 @@ def query_result(solver, build, query, cache, timeout, memory_mb):
         input_path, text = families.prepare(query, solver.input, cache)
     except Exception as e:  # a conversion that fails is the error of this query
         return {"id": query.id, "family": query.family, "status": "error", "time": 0.0, "error": f"input: {e}"}
-    argv = solvers.command(solver, input_path, text)
-    status, wall, stdout, stderr, rss = run_one(argv, build.directory, timeout, memory_mb)
+    argv = solvers.command(solver, input_path, text, memory_mb)
+    status, wall, stdout, stderr, rss = run_one(argv, build.directory, timeout, address_space_mb(memory_mb))
     result = {"id": query.id, "family": query.family, "status": status, "time": round(wall, 4), "rss_mb": round(rss, 1)}
     if status == "solved":
         try:
@@ -149,8 +160,10 @@ def run(solver_names, family_names=None, limit=None, timeout=600, memory_mb=None
             "cores": os.cpu_count(),
             "timeout": timeout,
             "memory_mb": memory_mb,
+            "address_space_mb": address_space_mb(memory_mb),
             "jobs": jobs,
             "command": solver.run,
+            "memory_command": solver.memory or None,
             "input": solver.input,
             "families": selected,
             "limit": limit,
@@ -170,7 +183,7 @@ def run(solver_names, family_names=None, limit=None, timeout=600, memory_mb=None
         if os.path.exists(stem + ".json"):
             with open(stem + ".json") as f:
                 previous = json.load(f)
-            for key in ("timeout", "memory_mb", "manifest", "command"):
+            for key in ("timeout", "memory_mb", "address_space_mb", "manifest", "command", "memory_command"):
                 if previous.get(key) != meta[key]:
                     raise SystemExit(
                         f"{stem}.json was run with another {key} ({previous.get(key)!r}, now {meta[key]!r}): "

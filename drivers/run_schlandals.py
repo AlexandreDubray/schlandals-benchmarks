@@ -1,7 +1,7 @@
 """Runs one query with Schlandals, through its Python API, and prints one JSON line.
 
     python drivers/run_schlandals.py <input> <query> [--branching in|out] [--caching hybrid|...]
-        [--epsilon E] [--lds] [--approximate-subproblems] [--clause-learning]
+        [--epsilon E] [--lds] [--approximate-subproblems] [--clause-learning] [--memory-limit MB]
 
 The line has the value (the estimate of the search), the bounds, the time to read the input and
 the time of the search (in seconds), the statistics of the search from the data log, and the
@@ -28,6 +28,7 @@ def main(argv=None):
     parser.add_argument("--lds", action="store_true")
     parser.add_argument("--approximate-subproblems", action="store_true")
     parser.add_argument("--clause-learning", action="store_true")
+    parser.add_argument("--memory-limit", type=int, help="megabytes for the cache: emptied beyond (none)")
     args = parser.parse_args(argv)
     config = schlandals.SearchConfig(
         branching={"in": schlandals.Branching.MIN_IN_DEGREE, "out": schlandals.Branching.MIN_OUT_DEGREE}[args.branching],
@@ -40,6 +41,7 @@ def main(argv=None):
         lds=args.lds,
         approximate_subproblems=args.approximate_subproblems,
         clause_learning=args.clause_learning,
+        memory_limit=args.memory_limit,
     )
     start = time.perf_counter()
     problem, weights = schlandals.read(args.input, args.query)

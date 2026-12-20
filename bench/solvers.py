@@ -7,7 +7,11 @@ Every solver is described the same way, Schlandals included:
     repo   = "https://..."         # a git repository, or `path` for a local checkout
     commit = "main"                # with `repo`: a hash, a tag or a branch (its current head)
     build  = "..."                 # shell commands run in the checkout, once per commit
-    run    = "..."                 # the command of one query: {input}, {query}, {driver}
+    run    = "..."                 # the command of one query: {input}, {query}, {driver},
+                                   # and {memory} for where the arguments of `memory` go (the end
+                                   # by default)
+    memory = "--max-mb {mb}"       # optional, the arguments that give it the memory budget of a
+                                   # run ({mb} megabytes), when there is one
     driver = "drivers/x.py"        # optional, a script of this repository ({driver})
     input  = "native"              # the input format, from the family (see bench.families)
     parse  = "json"                # how to read the value: "json" or "regex:<pattern>"
@@ -46,6 +50,7 @@ class Solver:
     path: str = ""
     commit: str = ""
     driver: str = ""
+    memory: str = ""
     toolchain: bool = True
 
     def __post_init__(self):
@@ -145,10 +150,14 @@ def build(solver, cache, log=print):
     return Build(directory, commit, date, dirty, toolchain_hash)
 
 
-def command(solver, input_path, query):
-    """The command of one query, as a list of arguments"""
+def command(solver, input_path, query, memory_mb=None):
+    """The command of one query, as a list of arguments: with a memory budget (megabytes), the
+    arguments of `memory` that give it to the solver are added"""
     driver = os.path.join(ROOT, solver.driver) if solver.driver else ""
-    text = solver.run.format(input=shlex.quote(input_path), query=shlex.quote(query), driver=shlex.quote(driver))
+    memory = solver.memory.format(mb=int(memory_mb)) if memory_mb and solver.memory else ""
+    template = solver.run if "{memory}" in solver.run else solver.run + " {memory}"
+    text = template.format(input=shlex.quote(input_path), query=shlex.quote(query), driver=shlex.quote(driver),
+                           memory=memory)
     return shlex.split(text)
 
 

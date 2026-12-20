@@ -22,6 +22,7 @@
   code { font-size: 0.85rem; }
   #plot { height: 460px; }
   .empty { color: #888; font-style: italic; }
+  .note { color: #666; font-size: 0.85rem; margin-top: -0.5rem; }
 </style>
 </head>
 <body>
@@ -36,6 +37,7 @@ Times are compared on one machine only.</p>
 </div>
 
 <table id="table"></table>
+<p id="limits" class="note"></p>
 
 <div class="controls">
   <strong>Cactus plot</strong>
@@ -81,6 +83,15 @@ function table() {
     html += "</tr>";
   }
   $("table").innerHTML = Object.keys(groups).length ? html : '<tr><td class="empty">No run on this machine.</td></tr>';
+  // The limits of the runs in the table, once if they all share them
+  const limits = [...new Set(Object.values(groups).map(rs => {
+    const r = rs[rs.length - 1];
+    const memory = !r.address_space_mb ? "no memory limit"
+      : r.budgeted ? `memory budget ${r.memory_mb} MB, given to the solvers that take one (address space ${r.address_space_mb} MB)`
+      : `address space ${r.address_space_mb} MB`;
+    return `time limit ${r.timeout} s, ${memory}` + (r.jobs ? `, ${r.jobs} queries at once` : "");
+  }))];
+  $("limits").textContent = limits.length === 1 ? limits[0][0].toUpperCase() + limits[0].slice(1) + "." : "";
 }
 
 function plot() {

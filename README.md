@@ -36,13 +36,16 @@ toolchain are kept in `results/<machine>/toolchains/`, and the results of a run 
 that built its solver. Changing `environment.yml` makes a new toolchain and rebuilds the solvers.
 
 ```
-python -m bench run --solvers schlandals --timeout 600 --memory 16000 --jobs 4
+python -m bench run --solvers schlandals --timeout 600 --memory 6000 --jobs 4
 python -m bench check          # the values of all the runs agree
 python -m bench report         # site/index.html (pip install plotly)
 ```
 
 `run` builds each solver at its commit (once, in `.cache/`), then runs every query in its own
-process with the time limit (seconds) and the memory limit (megabytes of address space). The
+process with the time limit (seconds) and the memory budget (megabytes). The budget is given to
+the solvers that take one, which limit their cache with it (the `memory` arguments in
+`solvers.toml`: Schlandals and Ganak), and the address space of the process is limited to 1.2 times
+the budget, for the solvers that take none (d4) and those that go beyond theirs. The
 machine is named by its host name (`--machine` to choose another). Results are written as the
 queries end: an interrupted run, started again with the same settings, goes on where it stopped.
 `--families bayesian-networks` and `--limit 20` run a part of the queries; such a run is marked
@@ -71,7 +74,7 @@ variables changes the probability by that much.
 | Solver | Input | Value |
 |---|---|---|
 | `schlandals`, `schlandals-cl` | the native files, read by its Python API (`drivers/run_schlandals.py`) | its estimate |
-| `d4` | `mcc`: the format of the Model Counting Competition | its weighted count, in floating point |
+| `d4` | `mcc`: the format of the Model Counting Competition | its weighted count, in floating point: its version for the Model Counting Competition 2024, with its fixed configuration |
 | `ganak` | `mcc` | its weighted count, in MPFR floating point (`--mode 7`) |
 
 In the `mcc` format, a Bayesian network is encoded in ENC4 by bn2cnf (`tools/bn2cnf_linux`, from

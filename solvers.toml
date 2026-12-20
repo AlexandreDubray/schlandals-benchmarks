@@ -2,6 +2,10 @@
 # entry with the same repository and commit: they share one build. To benchmark a new commit,
 # change `commit` and run again; the results of the old one stay.
 #
+# With a memory budget (`bench run --memory`), the arguments of `memory` give it to the solver
+# ({mb} megabytes; they go where `run` has {memory}, at its end otherwise), and the address space of
+# the process is limited to 1.2 times it.
+#
 # The builds use the toolchain (toolchain/environment.yml: compilers, Rust, boost, GMP, MPFR,
 # FLINT, ...), a conda environment that `bench run` creates the first time: a server needs only
 # conda, mamba or micromamba, and no root.
@@ -16,6 +20,7 @@ python3 -m venv .venv
 VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" maturin develop --release --quiet
 """
 run    = ".venv/bin/python {driver} {input} {query}"
+memory = "--memory-limit {mb}"
 driver = "drivers/run_schlandals.py"
 input  = "native"
 parse  = "json"
@@ -30,17 +35,20 @@ python3 -m venv .venv
 VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" maturin develop --release --quiet
 """
 run    = ".venv/bin/python {driver} {input} {query} --clause-learning"
+memory = "--memory-limit {mb}"
 driver = "drivers/run_schlandals.py"
 input  = "native"
 parse  = "json"
 
-# d4 (Lagniez and Marquis, "An improved decision-DNNF compiler", IJCAI 2017), the counter of its
-# demo, linked dynamically against the libraries of the toolchain. It needs the library of
-# PaToH, a hypergraph partitioner that is not in its repository (a binary distribution, free for
-# research): download its Linux x86_64 version (not i386) from
-# https://faculty.cc.gatech.edu/~umit/software.html and set PATOH_LIB to the absolute path of its
-# libpatoh.a before the first run. It reserves 4 GB for its cache at
-# start: give it a memory limit (--memory) of 8 GB or more.
+# d4 (Lagniez and Marquis, "An improved decision-DNNF compiler", IJCAI 2017), in the version of
+# its authors for the Model Counting Competition 2024 (demo/competition: its configuration is fixed,
+# with no options), linked dynamically against the libraries of the toolchain. That version calls
+# the library by an old name (InputTypeManager, now ProblemInputTypeManager), renamed before the
+# build. It takes no memory budget: its cache grows (4 GB at first, then by 512 MB) up to the limit
+# of the address space. It needs the library of PaToH, a hypergraph partitioner that is not in its
+# repository (a binary distribution, free for research): download its Linux x86_64 version (not
+# i386) from https://faculty.cc.gatech.edu/~umit/software.html and set PATOH_LIB to the absolute
+# path of its libpatoh.a before the first run.
 [[solver]]
 name   = "d4"
 repo   = "https://github.com/crillab/d4v2.git"
@@ -53,11 +61,13 @@ if [ -n "$OBJDUMP" ] && ! "$OBJDUMP" -f "$PATOH_LIB" | grep -q "elf64-x86-64"; t
 fi
 cp "$PATOH_LIB" 3rdParty/patoh/libpatoh.a
 ./build.sh -s
-cd demo/counter && make c -j"$(nproc)" CFLAGS="-O3 -DNDEBUG"
+cd demo/competition
+sed -i 's/d4::InputTypeManager::/d4::ProblemInputTypeManager::/' src/Main.cpp
+make -j"$(nproc)" LDFLAGS="${LDFLAGS:-}"
 """
-run    = "demo/counter/build/counter -i {input}"
+run    = "demo/competition/build/d4 {input}"
 input  = "mcc"
-parse  = 'regex:^s ([0-9.eE+-]+)\s*$'
+parse  = 'regex:^c s exact \S+ \S+ (\S+)\s*$'
 
 # Ganak (Sharma, Roy, Soos and Meel, IJCAI 2019; Ganak2, CAV 2025), counting with MPFR floating
 # point (--mode 7), as d4 counts with floats. GMP, MPFR and FLINT come from the toolchain; its
@@ -72,6 +82,7 @@ mkdir -p build && cd build
 cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_STANDARD_LIBRARIES="-lflint -lmpfr -lgmp" ..
 make -j"$(nproc)" ganak-bin
 """
-run    = "build/ganak --mode 7 {input}"
+run    = "build/ganak --mode 7 {memory} {input}"
+memory = "--maxcache {mb}"
 input  = "mcc"
 parse  = 'regex:^c s exact \S+ \S+ (\S+)\s*$'

@@ -1,5 +1,7 @@
+import dataclasses
 import json
 import os
+import subprocess
 import sys
 
 import pytest
@@ -148,6 +150,71 @@ def test_a_run_writes_its_results_and_resumes(tmp_path, monkeypatch):
     assert len(open(path).readlines()) == 2  # nothing run again
     with pytest.raises(SystemExit, match="timeout"):
         run.run(["ok"], ["bayesian-networks"], **{**kwargs, "timeout": 20})
+
+
+def test_the_address_space_is_a_margin_over_the_memory_budget():
+    assert run.address_space_mb(None) is None
+    assert run.address_space_mb(6000) == 7200
+    assert run.address_space_mb(1001) == 1202  # rounded up
+
+
+def test_the_memory_budget_is_given_to_the_solvers_that_take_one():
+    s = solvers.Solver(name="a", path=".", run="x {input}", memory="--cache {mb}", input="native", parse="json")
+    assert solvers.command(s, "f", "q") == ["x", "f"]
+    assert solvers.command(s, "f", "q", 6000) == ["x", "f", "--cache", "6000"]
+    # Where the run puts them, for the solvers that read their options before the input
+    s = dataclasses.replace(s, run="x {memory} {input}")
+    assert solvers.command(s, "f", "q") == ["x", "f"]
+    assert solvers.command(s, "f", "q", 6000) == ["x", "--cache", "6000", "f"]
+    t = solvers.Solver(name="b", path=".", run="x {input}", input="native", parse="json")
+    assert solvers.command(t, "f", "q", 6000) == ["x", "f"]
+
+
+def test_a_query_gets_its_budget_and_a_larger_address_space(tmp_path):
+    script = (
+        "import json, resource, sys\n"
+        "budget = int(sys.argv[sys.argv.index('--budget') + 1])\n"
+        "print(json.dumps({'value': 0.5, 'budget': budget, 'space': resource.getrlimit(resource.RLIMIT_AS)[0]}))\n"
+    )
+    s = dataclasses.replace(fake(tmp_path, "budget", script), memory="--budget {mb}")
+    b = solvers.build(s, str(tmp_path / "cache"))
+    q = families.queries(["bayesian-networks"])[0]
+    r = run.query_result(s, b, q, str(tmp_path / "cache"), timeout=10, memory_mb=1000)
+    assert r["status"] == "solved", r
+    assert r["budget"] == 1000 and r["space"] == 1200 * 1024 * 1024
+
+
+def test_a_run_is_not_resumed_with_another_memory_budget(tmp_path, monkeypatch):
+    s = fake(tmp_path, "ok", 'import sys\nprint(\'{"value": 0.5}\')\n')
+    monkeypatch.setattr(solvers, "load", lambda paths=None: {"ok": s})
+    out = tmp_path / "results"
+    kwargs = dict(limit=1, timeout=10, memory_mb=1000, machine="m", cache=str(tmp_path / "cache"), results=str(out),
+                  log=lambda *_: None)
+    [path] = run.run(["ok"], ["bayesian-networks"], **kwargs)
+    meta = json.load(open(path[: -len("l")]))
+    assert meta["memory_mb"] == 1000 and meta["address_space_mb"] == 1200
+    with pytest.raises(SystemExit, match="memory_mb"):
+        run.run(["ok"], ["bayesian-networks"], **{**kwargs, "memory_mb": 2000})
+
+
+def test_the_output_of_d4_and_ganak_is_read():
+    configured = solvers.load([os.path.join(ROOT, "solvers.toml")])
+    d4 = "c [D4] Competition version\ns SATISFIABLE\nc s type mc\nc s exact quadruple int 0.0545\n"
+    assert solvers.parse(configured["d4"], d4) == (0.0545, {})
+    zero = "s UNSATISFIABLE\nc s type mc\nc s log10-estimate -inf\nc s exact quadruple int 0\n"
+    assert solvers.parse(configured["d4"], zero) == (0.0, {})
+    ganak = "s SATISFIABLE\nc s type wmc\nc s exact arb float 2.5e-01\n"
+    assert solvers.parse(configured["ganak"], ganak) == (0.25, {})
+
+
+def test_the_schlandals_driver_takes_a_memory_limit(tmp_path):
+    pytest.importorskip("schlandals")
+    q = families.queries(["bayesian-networks"])[0]
+    path, text = families.prepare(q, "native", str(tmp_path / "cache"))
+    driver = os.path.join(ROOT, "drivers", "run_schlandals.py")
+    done = subprocess.run([sys.executable, driver, path, text, "--memory-limit", "100"], capture_output=True, text=True,
+                          check=True)
+    assert 0 <= json.loads(done.stdout)["value"] <= 1
 
 
 # -- results, check and report -----------------------------------------------------------------

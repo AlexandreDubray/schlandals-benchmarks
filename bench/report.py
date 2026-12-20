@@ -24,6 +24,11 @@ def data(runs):
             "partial": meta.get("partial", False),
             "complete": meta.get("complete", False),
             "timeout": meta["timeout"],
+            "memory_mb": meta.get("memory_mb"),
+            # Runs from before the memory budget: their memory was the limit of the address space
+            "address_space_mb": meta.get("address_space_mb", meta.get("memory_mb")),
+            "budgeted": "address_space_mb" in meta,
+            "jobs": meta.get("jobs"),
             "scores": {},
         }
         for family in [None] + names:

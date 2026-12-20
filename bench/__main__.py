@@ -16,7 +16,8 @@ def main(argv=None):
     p.add_argument("--families", help="comma-separated families (all by default)")
     p.add_argument("--limit", type=int, help="the first N queries of each family only (a partial run)")
     p.add_argument("--timeout", type=float, default=600, help="seconds per query (600)")
-    p.add_argument("--memory", type=int, help="megabytes of address space per query (none)")
+    p.add_argument("--memory", type=int, help="the memory budget of a query in megabytes, given to the solvers; the address space is "
+                   "limited to 1.2 times it (none)")
     p.add_argument("--jobs", type=int, default=1, help="queries run at once (1)")
     p.add_argument("--machine", help="the machine name of the results (the host name)")
     p = sub.add_parser("check", help="check that the solved values agree across runs")

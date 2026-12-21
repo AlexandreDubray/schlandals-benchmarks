@@ -101,10 +101,12 @@ def query_result(solver, build, query, cache, timeout, memory_mb):
     try:
         input_path, text = families.prepare(query, solver.input, cache)
     except Exception as e:  # a conversion that fails is the error of this query
-        return {"id": query.id, "family": query.family, "status": "error", "time": 0.0, "error": f"input: {e}"}
+        return {"id": query.id, "family": query.family, "kind": query.kind, "status": "error", "time": 0.0,
+                "error": f"input: {e}"}
     argv = solvers.command(solver, input_path, text, memory_mb)
     status, wall, stdout, stderr, rss = run_one(argv, build.directory, timeout, address_space_mb(memory_mb))
-    result = {"id": query.id, "family": query.family, "status": status, "time": round(wall, 4), "rss_mb": round(rss, 1)}
+    result = {"id": query.id, "family": query.family, "kind": query.kind, "status": status, "time": round(wall, 4),
+              "rss_mb": round(rss, 1)}
     if status == "solved":
         try:
             value, fields = solvers.parse(solver, stdout)
@@ -144,17 +146,21 @@ def run(solver_names, family_names=None, limit=None, timeout=600, memory_mb=None
         unknown = set(solver.families) - set(families.names())
         if unknown:
             raise SystemExit(f"solver {solver.name}: no families {sorted(unknown)}")
-        # The families of the run that the solver runs; a run is partial when it leaves out some
-        # of the queries of its solver
+        unknown = set(solver.queries) - set(families.kinds())
+        if unknown:
+            raise SystemExit(f"solver {solver.name}: no kinds of queries {sorted(unknown)}")
+        # The families of the run that the solver runs, and its queries of the kinds it supports; a
+        # run is partial when it leaves out some of the queries of its solver
         mine = [f for f in selected if not solver.families or f in solver.families]
-        if not mine:
-            log(f"{solver.name} runs none of the families {selected}: skipped")
-            continue
+        partial = bool(limit) or set(mine) != set(solver.families or families.names())
         qs = []
         for family in mine:
-            family_queries = families.queries([family])
+            family_queries = [q for q in families.queries([family]) if not solver.queries or q.kind in solver.queries]
             qs.extend(family_queries[:limit] if limit else family_queries)
-        partial = bool(limit) or set(mine) != set(solver.families or families.names())
+        mine = [f for f in mine if any(q.family == f for q in qs)]
+        if not mine:
+            log(f"{solver.name} runs none of the queries of the families {selected}: skipped")
+            continue
         build = solvers.build(solver, cache, log=log)
         directory = os.path.join(results, machine, solver.name)
         os.makedirs(directory, exist_ok=True)
@@ -175,6 +181,7 @@ def run(solver_names, family_names=None, limit=None, timeout=600, memory_mb=None
             "memory_command": solver.memory or None,
             "input": solver.input,
             "families": mine,
+            "query_kinds": sorted({q.kind for q in qs}),
             "limit": limit,
             "partial": partial,
             "queries": len(qs),

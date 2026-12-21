@@ -8,7 +8,7 @@ plots).
 ## Layout
 
 - `families/<family>/`: a family of benchmarks.
-  - `instances/`: its files, in their native format (`.uai`, `.graph`).
+  - `instances/`: its files, in their native format (`.graph`).
   - `queries.csv`: its queries, `id,file,query,sha256`. They are generated once by the seeded
     `make_queries.py` and committed: queries never change, so results stay comparable. The hash
     of each instance tells that a result is about the same file.
@@ -48,10 +48,12 @@ the solvers that take one, which limit their cache with it (the `memory` argumen
 the budget, for the solvers that take none (d4) and those that go beyond theirs. The
 machine is named by its host name (`--machine` to choose another). Results are written as the
 queries end: an interrupted run, started again with the same settings, goes on where it stopped.
-`--families bayesian-networks` and `--limit 20` run a part of the queries; such a run is marked
+`--families gridkit` and `--limit 20` run a part of the queries; such a run is marked
 partial, and the page leaves it out of the comparisons by default. A solver can also be restricted
-to some families in `solvers.toml` (`families = [...]`): it runs only those, its runs are not
-partial for that, and the page compares it on those families only (no total).
+to some families in `solvers.toml` (`families = [...]`), and to the kinds of queries it supports
+(`queries = [...]`, among the `QUERY_KINDS` of the families): it runs only those, its runs are not
+partial for that, and the page compares it on those only (no total over the others). The page
+compares the solvers on all the queries or on one kind (its "Queries" menu).
 
 Times are wall-clock times of the solver's process, the same measure for every solver. Only runs
 of the same machine are compared, and for timings `--jobs` should stay at most half the physical
@@ -60,21 +62,27 @@ push.
 
 `drivers/structure.py` measures the structure of the queries with Schlandals
 (`schlandals.structure`: the width of the order of the `BEAM_FRONTIER` branching), one CSV line
-per query, to relate the results to it. Run it
-with a Python that has the schlandals package, such as the one of a build in `.cache/builds/`.
+per query, to relate the results to it. Run it with a Python that has the schlandals package,
+such as the one of a build in `.cache/builds/`.
+
+## Families
+
+Both are probabilistic graphs, undirected, with the same queries: for each graph, 5 two-terminal
+queries (a source and a target, kind `two-terminal`) and 2 K-terminal queries for K = 5 and K = 10
+(a source and K targets, kind `k-terminal`), drawn at random among its nodes. The value of a query is the probability that the
+source does not reach every target: one minus the two-terminal or K-terminal reliability.
+
+| Family | Graphs | Queries | Edge probabilities |
+|---|---|---|---|
+| `gridkit` | the high-voltage power grids of European countries and North-American states (Gridkit) | 767 | their own |
+| `topology-zoo` | the 276 telecommunication networks of the Internet Topology Zoo | 2387 | 0.875 for every edge (a failure probability of 0.125) |
 
 ## Fairness
 
 Every solver gets the same problem for a query, pruned to what can matter:
 
-- a Bayesian network is cut down to the evidence variables and their ancestors (the others are
-  barren, and summing them out leaves the probability unchanged);
-- a probabilistic graph is cut down to the edges that can be on a path from the source to the
-  target.
-
-Schlandals does this by its propagation, so without pruning the comparison would favour it. Some
-networks have lines of tables that sum to 1 only up to about 1e-6 (hepar2): pruning their barren
-variables changes the probability by that much.
+a graph is cut down to the edges that can be on a path from the source to a target. Schlandals
+does this by its propagation, so without pruning the comparison would favour it.
 
 ## Solvers
 
@@ -83,15 +91,16 @@ variables changes the probability by that much.
 | `schlandals`, `schlandals-cl`, `schlandals-beam` | the native files, read by its Python API (`drivers/run_schlandals.py`) | its estimate |
 | `d4` | `mcc`: the format of the Model Counting Competition | its weighted count, in floating point: its version for the Model Counting Competition 2024, with its fixed configuration |
 | `ganak` | `mcc` | its weighted count, in MPFR floating point (`--mode 7`) |
+| `graphillion` | the native files, read by its driver (`drivers/run_graphillion.py`) | one minus its K-terminal reliability (frontier-based search on decision diagrams), in floating point |
+| `problog` | the native files, as a ProbLog program (`drivers/run_problog.py`) | one minus the probability of the query, compiled into an SDD, in floating point |
 
-In the `mcc` format, a Bayesian network is encoded in ENC4 by bn2cnf (`tools/bn2cnf_linux`, from
-CRIL), a weighted model counting problem, and a probabilistic graph is a projected weighted model
-counting problem (the edges weighted, the nodes projected away). The building notes of d4 (PaToH,
+In the `mcc` format, a probabilistic graph is a projected weighted model counting problem (the
+edges weighted, the nodes projected away). The building notes of d4 (PaToH,
 memory) and Ganak (FLINT) are in `solvers.toml`. `python -m bench check` compares their values with
 those of Schlandals.
 
-The families have 7621 queries (Bayesian networks) and 431 (probabilistic graphs): with a time
-limit of 10 minutes, a full run of one solver can take long; `--jobs` and `--families` split it.
+With a time limit of 10 minutes, a full run of one solver can take long; `--jobs` and
+`--families` split it.
 
 ## Adding a family
 

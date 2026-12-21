@@ -18,27 +18,31 @@ class Run:
     def label(self):
         return self.meta["commit"][:12] + ("-dirty" if self.meta.get("dirty") else "")
 
-    def par2(self, family=None):
-        """The PAR-2 score of the run: the mean time of its queries (of `family`, or all), a
-        query not solved counting twice the time limit (as in the SAT competitions)"""
-        lines = [r for r in self.results.values() if family is None or r.get("family") == family]
+    def lines(self, family=None, kind=None):
+        """The results of the queries of `family` and of `kind` (all of them for None)"""
+        return [
+            r for r in self.results.values()
+            if (family is None or r.get("family") == family) and (kind is None or r.get("kind") == kind)
+        ]
+
+    def par2(self, family=None, kind=None):
+        """The PAR-2 score of the run: the mean time of its queries (of `family` and `kind`, or
+        all), a query not solved counting twice the time limit (as in the SAT competitions)"""
+        lines = self.lines(family, kind)
         if not lines:
             return None
         penalty = 2 * self.meta["timeout"]
         return sum(r["time"] if r["status"] == "solved" else penalty for r in lines) / len(lines)
 
-    def solved(self, family=None):
+    def solved(self, family=None, kind=None):
         """The number of queries solved, and the number run"""
-        lines = [r for r in self.results.values() if family is None or r.get("family") == family]
+        lines = self.lines(family, kind)
         return sum(r["status"] == "solved" for r in lines), len(lines)
 
-    def cactus(self, family=None):
+    def cactus(self, family=None, kind=None):
         """The times of the solved queries, sorted: the k-th is the time within which k + 1 are
         solved"""
-        return sorted(
-            r["time"] for r in self.results.values()
-            if r["status"] == "solved" and (family is None or r.get("family") == family)
-        )
+        return sorted(r["time"] for r in self.lines(family, kind) if r["status"] == "solved")
 
 
 def load(results=None):

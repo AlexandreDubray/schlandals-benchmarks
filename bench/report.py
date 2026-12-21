@@ -10,8 +10,10 @@ from . import ROOT, families, results
 
 
 def data(runs):
-    """What the page shows, per machine: the runs with their scores per family and in total"""
+    """What the page shows, per machine: the runs with their scores per kind of queries (all
+    kinds: `*`) and per family (all of them: `all`)"""
     names = families.names()
+    kinds = families.kinds()
     machines = {}
     for run in runs:
         meta = run.meta
@@ -31,26 +33,32 @@ def data(runs):
             "jobs": meta.get("jobs"),
             "scores": {},
         }
-        # The total only for a run of every family: a solver that runs some of them is compared
-        # on those only
-        covers_all = set(meta.get("families", names)) >= set(names)
-        for family in ([None] if covers_all else []) + names:
-            solved, total = run.solved(family)
-            if total == 0:
-                continue
-            entry["scores"][family or "all"] = {
-                "solved": solved,
-                "total": total,
-                "par2": round(run.par2(family), 3),
-                "cactus": [round(t, 4) for t in run.cactus(family)],
-            }
+        # The total over the families only for a run of every family, and over the kinds only for
+        # a run of every kind of its families: a solver that runs some of them is compared on
+        # those only
+        run_families = meta.get("families", names)
+        covers_families = set(run_families) >= set(names)
+        covers_kinds = set(meta.get("query_kinds", kinds)) >= set(families.kinds([f for f in run_families if f in names]))
+        for kind in ([None] if covers_kinds else []) + list(kinds):
+            scores = {}
+            for family in ([None] if covers_families else []) + names:
+                solved, total = run.solved(family, kind)
+                if total:
+                    scores[family or "all"] = {
+                        "solved": solved,
+                        "total": total,
+                        "par2": round(run.par2(family, kind), 3),
+                        "cactus": [round(t, 4) for t in run.cactus(family, kind)],
+                    }
+            if scores:
+                entry["scores"][kind or "*"] = scores
         machines.setdefault(meta["machine"], []).append(entry)
     for entries in machines.values():
         entries.sort(key=lambda e: (e["solver"], e["commit_date"], e["started"] or ""))
     latest = max(
         ((e["started"] or "", m) for m, entries in machines.items() for e in entries), default=("", None)
     )[1]
-    return {"families": names, "machines": machines, "default_machine": latest}
+    return {"families": names, "kinds": kinds, "machines": machines, "default_machine": latest}
 
 
 def write(out=None, results_dir=None):

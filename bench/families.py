@@ -33,6 +33,7 @@ class Query:
     file: str
     query: str
     sha256: str
+    kind: str  # the kind of the query, one of the `QUERY_KINDS` of its family
 
     @property
     def path(self):
@@ -50,9 +51,19 @@ def queries(families=None):
     """The queries of the given families (all of them by default), in the order of the files"""
     result = []
     for family in families or names():
+        kind = module(family).kind
         with open(os.path.join(FAMILIES, family, "queries.csv"), newline="") as f:
             for row in csv.DictReader(f):
-                result.append(Query(row["id"], family, row["file"], row["query"], row["sha256"]))
+                result.append(Query(row["id"], family, row["file"], row["query"], row["sha256"], kind(row["query"])))
+    return result
+
+
+def kinds(family_names=None):
+    """The kinds of queries of the families (all of them by default), by name, with their
+    descriptions"""
+    result = {}
+    for family in family_names or names():
+        result.update(module(family).QUERY_KINDS)
     return result
 
 

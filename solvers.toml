@@ -5,7 +5,8 @@
 # With a memory budget (`bench run --memory`), the arguments of `memory` give it to the solver
 # ({mb} megabytes; they go where `run` has {memory}, at its end otherwise), and the address space of
 # the process is limited to 1.2 times it. `families` restricts a solver to some families (all by
-# default): its runs are compared on those only.
+# default), and `queries` to the kinds of queries it supports (all by default; the QUERY_KINDS of
+# the families): its runs are compared on those only.
 #
 # The builds use the toolchain (toolchain/environment.yml: compilers, Rust, boost, GMP, MPFR,
 # FLINT, ...), a conda environment that `bench run` creates the first time: a server needs only
@@ -52,7 +53,6 @@ VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH" maturin develop --release -
 """
 run    = ".venv/bin/python {driver} {input} {query} --branching beam"
 memory = "--memory-limit {mb}"
-families = ["probabilistic-graphs"]
 driver = "drivers/run_schlandals.py"
 input  = "native"
 parse  = "json"
@@ -103,3 +103,34 @@ run    = "build/ganak --mode 7 {memory} {input}"
 memory = "--maxcache {mb}"
 input  = "mcc"
 parse  = 'regex:^c s exact \S+ \S+ (\S+)\s*$'
+
+# Graphillion (Inoue, Iwashita, Kawahara and Minato, STTT 2016), the K-terminal reliability by
+# frontier-based search on decision diagrams (TdZdd), through its Python API
+# (drivers/run_graphillion.py). Undirected graphs only; one thread.
+[[solver]]
+name   = "graphillion"
+repo   = "https://github.com/takemaru/graphillion.git"
+commit = "e21b0928fcacd955154032928044ea3ce2efee3c"  # v2.1
+build  = """
+python3 -m venv .venv
+.venv/bin/pip install --quiet .
+"""
+run    = "env OMP_NUM_THREADS=1 .venv/bin/python {driver} {input} {query}"
+driver = "drivers/run_graphillion.py"
+input  = "native"
+parse  = "json"
+
+# ProbLog 2 (Fierens et al., TPLP 2015), knowledge compilation of the ground program into an SDD
+# (PySDD), through its Python API (drivers/run_problog.py).
+[[solver]]
+name   = "problog"
+repo   = "https://github.com/ML-KULeuven/problog.git"
+commit = "1c0df586a1cb4e276b38bbf222d0578f3db58bde"  # v2.3.0
+build  = """
+python3 -m venv .venv
+.venv/bin/pip install --quiet . pysdd==1.0.7
+"""
+run    = ".venv/bin/python {driver} {input} {query}"
+driver = "drivers/run_problog.py"
+input  = "native"
+parse  = "json"

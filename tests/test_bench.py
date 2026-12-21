@@ -27,28 +27,10 @@ def test_the_manifests_name_their_instances_by_hash():
         assert expected == {hashlib.sha256(open(path, "rb").read()).hexdigest()}
 
 
-def test_pruning_a_network_keeps_the_evidence_and_its_ancestors():
-    mod = families.module("bayesian-networks")
-    path = os.path.join(families.FAMILIES, "bayesian-networks", "instances", "asia.uai")
-    domains, scopes, _ = mod.read_uai(path)
-    child = scopes[-1][-1]
-    text, evidence = mod.prune(path, f"1 {child} 1")
-    kept = int(text.split()[1])
-    ancestors, stack = set(), [child]
-    parents = {s[-1]: s[:-1] for s in scopes}
-    while stack:
-        v = stack.pop()
-        if v not in ancestors:
-            ancestors.add(v)
-            stack += parents[v]
-    assert kept == len(ancestors)
-    assert evidence.split()[0] == "1" and evidence.split()[2] == "1"
-
-
 def test_pruning_keeps_the_probability(tmp_path):
     schlandals = pytest.importorskip("schlandals")
     checked = 0
-    for q in some("bayesian-networks", 97) + some("probabilistic-graphs", 23):
+    for q in some("gridkit", 23) + some("topology-zoo", 61):
         full, weights = schlandals.read(q.path, q.query)
         config = schlandals.SearchConfig(time_limit=2)
         expected = schlandals.solve(full, weights, config=config)
@@ -57,25 +39,43 @@ def test_pruning_keeps_the_probability(tmp_path):
         path, text = families.prepare(q, "native", str(tmp_path))
         pruned, pruned_weights = schlandals.read(path, text)
         got = schlandals.solve(pruned, pruned_weights).estimate
-        # Some networks have lines of tables that sum to 1 up to 1e-6 (hepar2): a barren variable
-        # then multiplies the probability of the whole network by the sums of its lines, which
-        # the pruned network does not
-        assert got == pytest.approx(expected.estimate, rel=1e-4), q.id
+        assert got == pytest.approx(expected.estimate, rel=1e-9, abs=1e-12), q.id
         assert pruned.number_variables <= full.number_variables
         checked += 1
     assert checked > 20
 
 
+def test_the_two_families_have_queries_of_one_five_and_ten_targets():
+    for family in ["gridkit", "topology-zoo"]:
+        targets = {len(q.query.split()) - 1 for q in families.queries([family])}
+        assert targets == {1, 5, 10}
+        assert all(q.id.startswith(family + "/") for q in families.queries([family]))
+
+
+def test_pruning_keeps_the_edges_towards_any_target(tmp_path):
+    # s -> a -> t1, s -> b -> t2, c -> t1 (c unreachable), t1 -> d (reaching no target)
+    path = tmp_path / "g.graph"
+    path.write_text("DIRECTED\ns a 0.5\na t1 0.5\ns b 0.5\nb t2 0.5\nc t1 0.5\nt1 d 0.5\n")
+    mod = families.module("gridkit")
+    _, kept = mod.prune(str(path), "s t1 t2")
+    assert [(u, v) for u, v, _ in kept] == [("s", "a"), ("a", "t1"), ("s", "b"), ("b", "t2")]
+    _, kept = mod.prune(str(path), "s t1")
+    assert [(u, v) for u, v, _ in kept] == [("s", "a"), ("a", "t1")]
+
+
 def test_a_graph_without_a_path_is_kept_whole():
-    mod = families.module("probabilistic-graphs")
-    path = os.path.join(families.FAMILIES, "probabilistic-graphs", "instances", "europe", "Albania.graph")
+    mod = families.module("gridkit")
+    path = os.path.join(families.FAMILIES, "gridkit", "instances", "europe", "Albania.graph")
     directed, edges = mod.read_graph(path)
     _, kept = mod.prune(path, f"{edges[0][0]} no-such-node")
+    assert kept == edges
+    # One target out of reach is enough
+    _, kept = mod.prune(path, f"{edges[0][0]} {edges[0][1]} no-such-node")
     assert kept == edges
 
 
 def test_inputs_are_cached(tmp_path):
-    q = families.queries(["bayesian-networks"])[0]
+    q = families.queries(["gridkit"])[0]
     first = families.prepare(q, "native", str(tmp_path))
     mtime = os.path.getmtime(first[0])
     assert families.prepare(q, "native", str(tmp_path)) == first
@@ -126,12 +126,12 @@ def test_a_run_records_each_status(tmp_path):
     for name, script in cases.items():
         s = fake(tmp_path, name, "import sys\n" + script + "\n")
         b = solvers.build(s, str(tmp_path / "cache"))
-        q = families.queries(["bayesian-networks"])[0]
+        q = families.queries(["gridkit"])[0]
         r = run.query_result(s, b, q, str(tmp_path / "cache"), timeout=1, memory_mb=1024)
         expected = {"ok": "solved", "slow": "timeout", "crash": "error", "memory": "memout", "silent": "error"}[name]
         assert r["status"] == expected, (name, r)
         if name == "ok":
-            assert r["value"] == 0.25 and r["family"] == "bayesian-networks"
+            assert r["value"] == 0.25 and r["family"] == "gridkit"
         if name == "slow":
             assert 1 <= r["time"] < 5
 
@@ -141,15 +141,15 @@ def test_a_run_writes_its_results_and_resumes(tmp_path, monkeypatch):
     monkeypatch.setattr(solvers, "load", lambda paths=None: {"ok": s})
     out = tmp_path / "results"
     kwargs = dict(limit=2, timeout=10, machine="m", cache=str(tmp_path / "cache"), results=str(out), log=lambda *_: None)
-    [path] = run.run(["ok"], ["bayesian-networks"], **kwargs)
+    [path] = run.run(["ok"], ["gridkit"], **kwargs)
     lines = [json.loads(line) for line in open(path)]
     assert [r["status"] for r in lines] == ["solved", "solved"]
     meta = json.load(open(path[: -len("l")]))
     assert meta["partial"] and meta["complete"] and meta["machine"] == "m" and meta["queries"] == 2
-    run.run(["ok"], ["bayesian-networks"], **kwargs)
+    run.run(["ok"], ["gridkit"], **kwargs)
     assert len(open(path).readlines()) == 2  # nothing run again
     with pytest.raises(SystemExit, match="timeout"):
-        run.run(["ok"], ["bayesian-networks"], **{**kwargs, "timeout": 20})
+        run.run(["ok"], ["gridkit"], **{**kwargs, "timeout": 20})
 
 
 def test_the_address_space_is_a_margin_over_the_memory_budget():
@@ -178,7 +178,7 @@ def test_a_query_gets_its_budget_and_a_larger_address_space(tmp_path):
     )
     s = dataclasses.replace(fake(tmp_path, "budget", script), memory="--budget {mb}")
     b = solvers.build(s, str(tmp_path / "cache"))
-    q = families.queries(["bayesian-networks"])[0]
+    q = families.queries(["gridkit"])[0]
     r = run.query_result(s, b, q, str(tmp_path / "cache"), timeout=10, memory_mb=1000)
     assert r["status"] == "solved", r
     assert r["budget"] == 1000 and r["space"] == 1200 * 1024 * 1024
@@ -190,11 +190,11 @@ def test_a_run_is_not_resumed_with_another_memory_budget(tmp_path, monkeypatch):
     out = tmp_path / "results"
     kwargs = dict(limit=1, timeout=10, memory_mb=1000, machine="m", cache=str(tmp_path / "cache"), results=str(out),
                   log=lambda *_: None)
-    [path] = run.run(["ok"], ["bayesian-networks"], **kwargs)
+    [path] = run.run(["ok"], ["gridkit"], **kwargs)
     meta = json.load(open(path[: -len("l")]))
     assert meta["memory_mb"] == 1000 and meta["address_space_mb"] == 1200
     with pytest.raises(SystemExit, match="memory_mb"):
-        run.run(["ok"], ["bayesian-networks"], **{**kwargs, "memory_mb": 2000})
+        run.run(["ok"], ["gridkit"], **{**kwargs, "memory_mb": 2000})
 
 
 def test_the_output_of_d4_and_ganak_is_read():
@@ -209,7 +209,7 @@ def test_the_output_of_d4_and_ganak_is_read():
 
 def test_the_schlandals_driver_takes_a_memory_limit(tmp_path):
     pytest.importorskip("schlandals")
-    q = families.queries(["bayesian-networks"])[0]
+    q = families.queries(["gridkit"])[0]
     path, text = families.prepare(q, "native", str(tmp_path / "cache"))
     driver = os.path.join(ROOT, "drivers", "run_schlandals.py")
     values = []
@@ -222,17 +222,17 @@ def test_the_schlandals_driver_takes_a_memory_limit(tmp_path):
 
 def test_a_solver_restricted_to_families_runs_only_them(tmp_path, monkeypatch):
     s = dataclasses.replace(fake(tmp_path, "ok", 'import sys\nprint(\'{"value": 0.5}\')\n'),
-                            families=["probabilistic-graphs"])
+                            families=["topology-zoo"])
     monkeypatch.setattr(solvers, "load", lambda paths=None: {"ok": s})
     kwargs = dict(limit=2, timeout=10, machine="m", cache=str(tmp_path / "cache"), results=str(tmp_path / "results"),
                   log=lambda *_: None)
     [path] = run.run(["ok"], None, **kwargs)
     lines = [json.loads(line) for line in open(path)]
-    assert [r["family"] for r in lines] == ["probabilistic-graphs"] * 2
+    assert [r["family"] for r in lines] == ["topology-zoo"] * 2
     meta = json.load(open(path[: -len("l")]))
-    assert meta["families"] == ["probabilistic-graphs"] and meta["queries"] == 2
+    assert meta["families"] == ["topology-zoo"] and meta["queries"] == 2
     # Asked for other families only, it is skipped
-    assert run.run(["ok"], ["bayesian-networks"], **kwargs) == []
+    assert run.run(["ok"], ["gridkit"], **kwargs) == []
     # An unknown family is refused
     monkeypatch.setattr(solvers, "load", lambda paths=None: {"ok": dataclasses.replace(s, families=["nope"])})
     with pytest.raises(SystemExit, match="nope"):
@@ -242,12 +242,39 @@ def test_a_solver_restricted_to_families_runs_only_them(tmp_path, monkeypatch):
 def test_a_run_of_some_families_has_no_total():
     graphs = make_run("a", "1", "2026-01-01", [1, 2])
     for line in graphs.results.values():
-        line["family"] = "probabilistic-graphs"
-    graphs.meta["families"] = ["probabilistic-graphs"]
+        line["family"] = "topology-zoo"
+    graphs.meta["families"] = ["topology-zoo"]
     every = make_run("b", "1", "2026-01-01", [1, 2])
     entries = {e["solver"]: e for e in report.data([graphs, every])["machines"]["m"]}
-    assert set(entries["a"]["scores"]) == {"probabilistic-graphs"}
-    assert "all" in entries["b"]["scores"]
+    assert set(entries["a"]["scores"]["*"]) == {"topology-zoo"}
+    assert "all" in entries["b"]["scores"]["*"]
+
+
+def test_a_solver_of_some_kinds_of_queries_runs_only_them(tmp_path, monkeypatch):
+    s = dataclasses.replace(fake(tmp_path, "ok", 'import sys\nprint(\'{"value": 0.5}\')\n'), queries=["k-terminal"])
+    monkeypatch.setattr(solvers, "load", lambda paths=None: {"ok": s})
+    kwargs = dict(limit=3, timeout=10, machine="m", cache=str(tmp_path / "cache"), results=str(tmp_path / "results"),
+                  log=lambda *_: None)
+    [path] = run.run(["ok"], ["gridkit"], **kwargs)
+    lines = [json.loads(line) for line in open(path)]
+    assert len(lines) == 3 and {r["kind"] for r in lines} == {"k-terminal"}
+    meta = json.load(open(path[: -len("l")]))
+    assert meta["query_kinds"] == ["k-terminal"]
+    # Compared on its kind only: no score over all the kinds
+    entry = report.data(results.load(str(tmp_path / "results")))["machines"]["m"][0]
+    assert set(entry["scores"]) == {"k-terminal"}
+    # An unknown kind is refused
+    monkeypatch.setattr(solvers, "load", lambda paths=None: {"ok": dataclasses.replace(s, queries=["nope"])})
+    with pytest.raises(SystemExit, match="nope"):
+        run.run(["ok"], None, **kwargs)
+
+
+def test_the_kind_of_a_query_is_its_number_of_targets():
+    mod = families.module("gridkit")
+    assert set(mod.QUERY_KINDS) == {"two-terminal", "k-terminal"}
+    assert (mod.kind("s t"), mod.kind("s t1 t2"), mod.kind("s t1 t2 t3 t4 t5")) == ("two-terminal", "k-terminal", "k-terminal")
+    assert families.kinds() == mod.QUERY_KINDS
+    assert {q.kind for q in families.queries(["topology-zoo"])} == {"two-terminal", "k-terminal"}
 
 
 # -- results, check and report -----------------------------------------------------------------
@@ -258,7 +285,7 @@ def make_run(solver, commit, date, times, timeout=10, values=None, machine="m"):
             "started": date, "partial": False, "complete": True}
     lines = {}
     for i, t in enumerate(times):
-        lines[f"q{i}"] = {"id": f"q{i}", "family": "bayesian-networks", "time": t or timeout,
+        lines[f"q{i}"] = {"id": f"q{i}", "family": "gridkit", "kind": "two-terminal", "time": t or timeout,
                           "status": "solved" if t else "timeout", "value": (values or {}).get(i, 0.5)}
     return results.Run(meta, lines)
 
@@ -268,7 +295,7 @@ def test_par2_counts_twice_the_timeout_for_what_is_not_solved():
     assert r.par2() == pytest.approx((1 + 3 + 20) / 3)
     assert r.solved() == (2, 3)
     assert r.cactus() == [1.0, 3.0]
-    assert r.par2("probabilistic-graphs") is None
+    assert r.par2("topology-zoo") is None
 
 
 def test_check_finds_the_values_that_disagree():
@@ -285,7 +312,9 @@ def test_the_report_shows_the_runs_per_machine(tmp_path, monkeypatch):
     index = report.write(str(tmp_path / "site"))
     d = report.data(runs)
     assert set(d["machines"]) == {"m", "n"} and d["default_machine"] == "n"
-    assert d["machines"]["m"][0]["scores"]["all"]["par2"] == 1.0
+    scores = d["machines"]["m"][0]["scores"]
+    assert scores["*"]["all"]["par2"] == 1.0 and scores["two-terminal"]["all"]["par2"] == 1.0
+    assert d["kinds"] == families.kinds()
     page = open(index).read()
     assert "/*DATA*/" not in page and '"default_machine": "n"' in page
     # The cactus plot: time on the x axis, the share of the queries solved on the y axis
@@ -317,7 +346,7 @@ def test_a_solver_from_a_repository_is_built_once_per_commit(tmp_path):
 
 
 def test_the_competition_input_of_a_graph(tmp_path):
-    q = families.queries(["probabilistic-graphs"])[0]
+    q = families.queries(["gridkit"])[0]
     path, text = families.prepare(q, "mcc", str(tmp_path))
     lines = open(path).read().splitlines()
     variables, clauses = map(int, lines[0].split()[2:])
@@ -333,16 +362,60 @@ def test_the_competition_input_of_a_graph(tmp_path):
     assert text == q.query
 
 
-def test_the_competition_input_of_a_network(tmp_path):
-    q = families.queries(["bayesian-networks"])[0]
-    path, evidence = families.prepare(q, "mcc", str(tmp_path))
+def test_the_competition_input_of_several_targets(tmp_path):
+    q = next(q for q in families.queries(["topology-zoo"]) if len(q.query.split()) == 6)
+    path, _ = families.prepare(q, "mcc", str(tmp_path))
     lines = open(path).read().splitlines()
-    variables, clauses = map(int, lines[0].split()[2:])
     body = [line for line in lines if not line.startswith(("p", "c"))]
-    assert lines[1] == "c t wmc" and len(body) == clauses
-    # The evidence is a unit clause, the last one
-    assert len(body[-1].split()) == 2
-    assert evidence.split()[0] == "1"
+    # The source is a unit clause, then the clause that not every target is reached
+    source, targets = body[-2].split(), body[-1].split()
+    assert len(source) == 2 and int(source[0]) > 0
+    assert len(targets) == 6 and all(int(x) < 0 for x in targets[:-1]) and targets[-1] == "0"
+
+
+def test_the_topology_zoo_conversion_keeps_the_largest_component(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("convert", os.path.join(families.FAMILIES, "topology-zoo", "convert.py"))
+    convert = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(convert)
+    # A triangle 0-1-2 with a parallel link 0-1 and a self-loop on 2, and an apart edge 3-4
+    edges = [(0, 1), (0, 1), (1, 2), (2, 0), (2, 2), (3, 4)]
+    graphml = tmp_path / "net.graphml"
+    graphml.write_text(
+        '<?xml version="1.0"?><graphml xmlns="http://graphml.graphdrawing.org/xmlns"><graph edgedefault="undirected">'
+        + "".join(f'<node id="{n}"/>' for n in range(5))
+        + "".join(f'<edge source="{u}" target="{v}"/>' for u, v in edges)
+        + "</graph></graphml>"
+    )
+    assert convert.convert(str(graphml)) == "UNDIRECTED\n0 1 0.875\n0 1 0.875\n1 2 0.875\n2 0 0.875\n"
+
+
+@pytest.mark.parametrize("driver", ["run_graphillion", "run_problog"])
+def test_the_competitor_drivers_compute_the_reliability(tmp_path, driver):
+    pytest.importorskip({"run_graphillion": "graphillion", "run_problog": "problog"}[driver])
+    import itertools
+
+    # A square a - b - c - d - a with a diagonal a - c and a parallel edge a - b
+    edges = [("a", "b", 0.5), ("b", "c", 0.6), ("c", "d", 0.7), ("d", "a", 0.8), ("a", "c", 0.9), ("a", "b", 0.3)]
+    path = tmp_path / "g.graph"
+    path.write_text("UNDIRECTED\n" + "".join(f"{u} {v} {p}\n" for u, v, p in edges))
+
+    def expected(targets):
+        total = 0.0
+        for present in itertools.product([True, False], repeat=len(edges)):
+            weight, seen = 1.0, {"a"}
+            for (_, _, p), up in zip(edges, present):
+                weight *= p if up else 1 - p
+            for _ in edges:
+                seen |= {y for (u, v, _), up in zip(edges, present) if up for x, y in ((u, v), (v, u)) if x in seen}
+            total += weight if not set(targets) <= seen else 0.0
+        return total
+
+    for targets in [["c"], ["b", "d"], ["b", "c", "d"]]:
+        done = subprocess.run([sys.executable, os.path.join(ROOT, "drivers", driver + ".py"), str(path),
+                               " ".join(["a", *targets])], capture_output=True, text=True, check=True)
+        assert json.loads(done.stdout)["value"] == pytest.approx(expected(targets), abs=1e-12)
 
 
 def test_fractions_are_read_as_values():
@@ -439,12 +512,12 @@ def test_the_structure_of_queries_is_measured(tmp_path):
     pytest.importorskip("schlandals")
     driver = os.path.join(ROOT, "drivers", "structure.py")
     out = tmp_path / "structure.csv"
-    subprocess.run([sys.executable, driver, "--families", "probabilistic-graphs", "--limit", "3", "--out", str(out)],
+    subprocess.run([sys.executable, driver, "--families", "gridkit", "--limit", "3", "--out", str(out)],
                    check=True, capture_output=True)
     import csv
 
     rows = list(csv.DictReader(open(out)))
-    assert len(rows) == 3 and all(r["family"] == "probabilistic-graphs" for r in rows)
+    assert len(rows) == 3 and all(r["family"] == "gridkit" for r in rows)
     for r in rows:
         assert int(r["distributions"]) > 0
         # A width of the existential graph: at most its number of vertices

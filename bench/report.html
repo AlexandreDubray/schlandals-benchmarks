@@ -32,6 +32,7 @@ Times are compared on one machine only.</p>
 
 <div class="controls">
   <label>Machine <select id="machine"></select></label>
+  <label>Queries <select id="kind"></select></label>
   <label>Family <select id="family"></select></label>
   <label><input type="checkbox" id="partial"> include partial runs</label>
 </div>
@@ -62,6 +63,8 @@ function bySolver(rs) {
   for (const s in m) m[s].sort((a, b) => a.commit_date.localeCompare(b.commit_date) || (a.started || "").localeCompare(b.started || ""));
   return m;
 }
+// The scores of run `r` on family `f` (or "all"), for the kind of queries chosen
+function score(r, f) { return (r.scores[$("kind").value] || {})[f]; }
 function fmt(x) { return x === undefined || x === null ? "–" : (x >= 100 ? x.toFixed(0) : x.toFixed(2)); }
 
 function table() {
@@ -72,12 +75,12 @@ function table() {
     + fams.map(f => `<th colspan="2" class="group">${title(f)}</th>`).join("") + "</tr><tr>"
     + fams.map(() => '<th class="first">PAR-2 (s)</th><th>solved</th>').join("") + "</tr>";
   const best = {};
-  for (const f of fams) best[f] = Math.min(...Object.values(groups).map(rs => (rs[rs.length - 1].scores[f] || {}).par2 ?? Infinity));
+  for (const f of fams) best[f] = Math.min(...Object.values(groups).map(rs => (score(rs[rs.length - 1], f) || {}).par2 ?? Infinity));
   for (const [solver, rs] of Object.entries(groups)) {
     const last = rs[rs.length - 1];
     html += `<tr><td>${solver}</td><td><code>${last.label.slice(0, 8)}</code> ${last.commit_date.slice(0, 10)}${last.complete ? "" : " (running)"}</td>`;
     for (const f of fams) {
-      const s = last.scores[f];
+      const s = score(last, f);
       html += s ? `<td class="first${s.par2 === best[f] ? " best" : ""}">${fmt(s.par2)}</td><td>${s.solved}/${s.total}</td>` : '<td class="first">–</td><td>–</td>';
     }
     html += "</tr>";
@@ -104,7 +107,7 @@ function plot() {
     const chosen = choice === "*" ? Object.values(groups).map(rs => rs[rs.length - 1]) : (groups[choice] || []).slice(-last);
     let first = Infinity, limit = 0;
     for (const r of chosen) {
-      const s = r.scores[family];
+      const s = score(r, family);
       if (!s) continue;
       // The k-th fastest solved query: k of the queries are solved within its time. The curve
       // goes on, flat, to the time limit of the run.
@@ -145,7 +148,9 @@ const machines = Object.keys(DATA.machines).sort();
 $("machine").innerHTML = machines.map(m => `<option>${m}</option>`).join("");
 if (DATA.default_machine) $("machine").value = DATA.default_machine;
 $("family").innerHTML = '<option value="all">all</option>' + DATA.families.map(f => `<option>${f}</option>`).join("");
-for (const id of ["machine", "partial"]) $(id).onchange = refresh;
+$("kind").innerHTML = '<option value="*">all kinds</option>'
+  + Object.entries(DATA.kinds).map(([k, d]) => `<option value="${k}" title="${d}">${k}</option>`).join("");
+for (const id of ["machine", "partial", "kind"]) $(id).onchange = refresh;
 for (const id of ["family", "last", "cactus-solver"]) $(id).onchange = plot;
 refresh();
 </script>

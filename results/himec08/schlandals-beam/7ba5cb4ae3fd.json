@@ -1,0 +1,33 @@
+{
+  "solver": "schlandals-beam",
+  "commit": "7ba5cb4ae3fdf782a2ccd3f11925f91304f876ec",
+  "commit_date": "2026-12-26T15:53:24+01:00",
+  "dirty": false,
+  "machine": "himec08",
+  "cpu": "Intel(R) Xeon(R) Silver 4214 CPU @ 2.20GHz",
+  "cores": 48,
+  "timeout": 600.0,
+  "memory_mb": 10000,
+  "address_space_mb": 12000,
+  "jobs": 8,
+  "command": ".venv/bin/python {driver} {input} {query} --branching beam",
+  "memory_command": "--memory-limit {mb}",
+  "input": "native",
+  "families": [
+    "gridkit",
+    "topology-zoo"
+  ],
+  "query_kinds": [
+    "k-terminal",
+    "two-terminal"
+  ],
+  "limit": null,
+  "partial": false,
+  "queries": 3154,
+  "manifest": "56349faf8fbebb7c",
+  "bench_commit": "a9f204dde94ffadd6d04a3ea626a48ee965d2e39",
+  "toolchain": "80bbe56379cb",
+  "started": "2026-12-26T14:57:37+00:00",
+  "complete": true,
+  "finished": "2026-12-26T19:17:21+00:00"
+}

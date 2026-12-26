@@ -1,0 +1,33 @@
+{
+  "solver": "ganak",
+  "commit": "52dee44282b25a52a740639cab8c0f48c8acc5ca",
+  "commit_date": "2026-12-04T16:27:42+01:00",
+  "dirty": false,
+  "machine": "himec08",
+  "cpu": "Intel(R) Xeon(R) Silver 4214 CPU @ 2.20GHz",
+  "cores": 48,
+  "timeout": 600.0,
+  "memory_mb": 10000,
+  "address_space_mb": 12000,
+  "jobs": 8,
+  "command": "build/ganak --mode 7 {memory} {input}",
+  "memory_command": "--maxcache {mb}",
+  "input": "mcc",
+  "families": [
+    "gridkit",
+    "topology-zoo"
+  ],
+  "query_kinds": [
+    "k-terminal",
+    "two-terminal"
+  ],
+  "limit": null,
+  "partial": false,
+  "queries": 3154,
+  "manifest": "56349faf8fbebb7c",
+  "bench_commit": "be644e1669f14fbb9dd6c0b78308a5f23eeaee6d",
+  "toolchain": "80bbe56379cb",
+  "started": "2026-12-24T07:07:55+00:00",
+  "complete": true,
+  "finished": "2026-12-25T01:53:36+00:00"
+}

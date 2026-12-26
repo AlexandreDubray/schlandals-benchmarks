@@ -1,0 +1,33 @@
+{
+  "solver": "d4",
+  "commit": "15eff31962466804a48374826b9e5a746fc2766e",
+  "commit_date": "2025-05-12T16:36:10+02:00",
+  "dirty": false,
+  "machine": "himec08",
+  "cpu": "Intel(R) Xeon(R) Silver 4214 CPU @ 2.20GHz",
+  "cores": 48,
+  "timeout": 600.0,
+  "memory_mb": 10000,
+  "address_space_mb": 12000,
+  "jobs": 8,
+  "command": "demo/competition/build/d4 {input}",
+  "memory_command": null,
+  "input": "mcc",
+  "families": [
+    "gridkit",
+    "topology-zoo"
+  ],
+  "query_kinds": [
+    "k-terminal",
+    "two-terminal"
+  ],
+  "limit": null,
+  "partial": false,
+  "queries": 3154,
+  "manifest": "56349faf8fbebb7c",
+  "bench_commit": "be644e1669f14fbb9dd6c0b78308a5f23eeaee6d",
+  "toolchain": "80bbe56379cb",
+  "started": "2026-12-23T01:52:29+00:00",
+  "complete": true,
+  "finished": "2026-12-24T07:05:13+00:00"
+}

@@ -1,0 +1,33 @@
+{
+  "solver": "problog",
+  "commit": "1c0df586a1cb4e276b38bbf222d0578f3db58bde",
+  "commit_date": "2026-09-09T21:49:29+02:00",
+  "dirty": false,
+  "machine": "himec08",
+  "cpu": "Intel(R) Xeon(R) Silver 4214 CPU @ 2.20GHz",
+  "cores": 48,
+  "timeout": 600.0,
+  "memory_mb": 10000,
+  "address_space_mb": 12000,
+  "jobs": 8,
+  "command": ".venv/bin/python {driver} {input} {query}",
+  "memory_command": null,
+  "input": "native",
+  "families": [
+    "gridkit",
+    "topology-zoo"
+  ],
+  "query_kinds": [
+    "k-terminal",
+    "two-terminal"
+  ],
+  "limit": null,
+  "partial": false,
+  "queries": 3154,
+  "manifest": "56349faf8fbebb7c",
+  "bench_commit": "be644e1669f14fbb9dd6c0b78308a5f23eeaee6d",
+  "toolchain": "80bbe56379cb",
+  "started": "2026-12-25T02:49:35+00:00",
+  "complete": true,
+  "finished": "2026-12-25T16:37:22+00:00"
+}
